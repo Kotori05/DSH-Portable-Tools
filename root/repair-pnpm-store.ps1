@@ -1,0 +1,152 @@
+﻿[CmdletBinding()]
+param(
+    [string]$Root,
+    [ValidateSet('Launch', 'Update')][string]$Mode = 'Launch',
+    [switch]$NonInteractive,
+    [switch]$CheckOnly,
+    [switch]$RebuildWithoutLock,
+    [string]$FromBackup,
+    [string]$GitPath,
+    [string]$CompatibilityPlan,
+    [ValidateSet('Configured', 'Direct')][string]$ProxyMode = 'Configured',
+    [ValidateRange(5, 600)][int]$RequestTimeoutSeconds = 60
+)
+. (Join-Path $PSScriptRoot 'portable-i18n.ps1')
+
+
+$ErrorActionPreference = 'Stop'
+if (!$Root) { $Root = $PSScriptRoot }
+. (Join-Path $PSScriptRoot 'portable-environment.ps1')
+$Root = [IO.Path]::GetFullPath($Root)
+Set-PortableEnvironment $Root
+
+$Profile = Join-Path $Root 'data\profiles\web'
+$Node = Join-Path $Root 'runtime\node\node.exe'
+$Pnpm = Join-Path $Root 'node_modules\.bin\pnpm.cmd'
+$Helper = Join-Path $Root 'portable-locks.cjs'
+$Recovery = Join-Path $Root 'portable-pnpm-repair.cjs'
+
+function Read-ProfileState {
+    $Json = & $Node $Helper inspect $Profile
+    if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.1' 'Could not inspect the Web Profile dependencies.') }
+    return ConvertFrom-Json -InputObject ($Json -join "`n")
+}
+
+function Get-EffectiveStore {
+    $PreviousEncoding = [Console]::OutputEncoding
+    Push-Location -LiteralPath $Profile
+    try {
+        # pnpm's redirected stdout is UTF-8. PowerShell 5.1 otherwise uses the console code page.
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $Output = @(& $Pnpm store path | Where-Object { ![string]::IsNullOrWhiteSpace($_) })
+        if ($LASTEXITCODE -ne 0 -or $Output.Count -eq 0) { throw (Get-PortableText 'repair-pnpm-store.2' 'Could not read the effective pnpm Store path.') }
+        return Normalize-Store $Output[-1]
+    } finally {
+        [Console]::OutputEncoding = $PreviousEncoding
+        Pop-Location
+    }
+}
+
+function Normalize-Store([string]$Store) {
+    if ([string]::IsNullOrWhiteSpace($Store)) { return }
+    return [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Store)).TrimEnd([char[]]@('\', '/'))
+}
+
+try {
+    if (!(Test-Path -LiteralPath (Join-Path $Profile 'package.json') -PathType Leaf)) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.3' '[PNPM] Web Profile will be initialized on first launch.')
+        exit 0
+    }
+    $State = Read-ProfileState
+    if (!$State.hasDependencies -and @($State.missing).Count -eq 0) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.4' '[PNPM] Web Profile has no local dependencies to repair.')
+        exit 0
+    }
+
+    $Recorded = Normalize-Store $State.storeDir
+    $Expected = Get-EffectiveStore
+    if ($State.lockUsable) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.5' '[PNPM] pnpm-lock.yaml matches the Web Profile manifest.')
+    } elseif ($State.lockExists) {
+        Write-Warning (Get-PortableText 'repair-pnpm-store.6' '[PNPM] {0}' @(($($State.lockProblem))))
+    } else {
+        Write-Host (Get-PortableText 'repair-pnpm-store.7' '[PNPM] Web Profile has no pnpm-lock.yaml.')
+    }
+    foreach ($Package in $State.missing) { Write-Warning (Get-PortableText 'repair-pnpm-store.8' '[PNPM] {0}' @(($Package))) }
+    $Missing = @($State.missing).Count -gt 0
+    if (!$CompatibilityPlan -and $Recorded -and $Recorded -eq $Expected -and !$Missing -and ($Mode -eq 'Launch' -or $State.lockUsable)) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.9' '[PNPM] Store path is correct: {0}' @(($Expected)))
+        exit 0
+    }
+    if ($Recorded -and $Recorded -ne $Expected) {
+        Write-Warning (Get-PortableText 'repair-pnpm-store.10' '[PNPM] Store path changed after relocation.')
+        Write-Host (Get-PortableText 'repair-pnpm-store.11' '  Recorded: {0}' @(($Recorded)))
+        Write-Host (Get-PortableText 'repair-pnpm-store.12' '  Current : {0}' @(($Expected)))
+    } elseif (!$Recorded) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.13' '[PNPM] Store metadata is missing or has no storeDir.')
+    }
+    if (!$Missing -and $Mode -eq 'Launch') {
+        Write-Host (Get-PortableText 'repair-pnpm-store.14' '[PNPM] Required packages and selected bundle files are present. Launch can proceed.')
+        Write-Host (Get-PortableText 'repair-pnpm-store.15' '[PNPM] Use repair-pnpm-store.ps1 -Mode Update to prepare for plugin updates.')
+        exit 0
+    }
+
+    if ($State.lockExists -and !$State.lockUsable) {
+        throw (Get-PortableText 'repair-pnpm-store.16' 'Restore a pnpm-lock.yaml that matches the Web Profile package.json before retrying.')
+    }
+    $SavedLock = $null
+    if (!$State.lockUsable) {
+        $SearchArgs = @($Recovery, 'find-lock', $Root)
+        if ($FromBackup) { $SearchArgs += $FromBackup }
+        $Json = & $Node @SearchArgs
+        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.17' 'Could not check the pnpm recovery backup.') }
+        $SavedLock = (ConvertFrom-Json -InputObject ($Json -join "`n")).file
+        if ($SavedLock) { Write-Host (Get-PortableText 'repair-pnpm-store.18' '[PNPM] Matching backup lockfile: {0}' @(($SavedLock))) }
+    }
+    if ($CheckOnly -or ($NonInteractive -and $Mode -eq 'Launch')) {
+        Write-Host (Get-PortableText 'repair-pnpm-store.19' '[PNPM] Web Profile requires recovery.')
+        exit 1
+    }
+    $Frozen = $State.lockUsable -or $SavedLock
+    if (!$Frozen) {
+        if ($Mode -ne 'Update' -or ($NonInteractive -and !$RebuildWithoutLock)) {
+            throw (Get-PortableText 'repair-pnpm-store.20' 'No matching pnpm lockfile was found. Restore the lockfile or explicitly run -Mode Update -RebuildWithoutLock to resolve versions again.')
+        }
+        Write-Warning (Get-PortableText 'repair-pnpm-store.21' '[PNPM] No matching lockfile was found. Creating one resolves the dependency ranges again.')
+    }
+    $LockedPrompt = if ($CompatibilityPlan) { (Get-PortableText 'repair.selected-lock' 'Recover from the matching lockfile with the selected version changes? [y/N]') }
+        else { (Get-PortableText 'repair.existing-lock' 'Recover Web Profile dependencies from the matching lockfile? [y/N]') }
+    if ($Frozen -and !$NonInteractive -and (Read-Host $LockedPrompt) -notmatch '^(y|yes)$') {
+        throw (Get-PortableText 'repair-pnpm-store.22' 'Locked dependency repair was declined.')
+    }
+    if (!$Frozen -and !$NonInteractive -and (Read-Host (Get-PortableText 'repair-pnpm-store.23' 'Build a new lockfile from dependency ranges? Versions may change [y/N]')) -notmatch '^(y|yes)$') {
+        throw (Get-PortableText 'repair-pnpm-store.24' 'Lockless repair was declined.')
+    }
+    $LockMode = if ($Frozen) { 'frozen' } else { 'unlocked' }
+    $InstallArgs = @($Recovery, 'repair', $Root, $Expected, $LockMode)
+    if ($SavedLock -or $CompatibilityPlan) {
+        $InstallArgs += $(if ($SavedLock) { $SavedLock } else { '-' })
+    }
+    if ($CompatibilityPlan) { $InstallArgs += (Resolve-Path -LiteralPath $CompatibilityPlan).Path }
+    if (!(Add-PortableGitToPath $Root $GitPath) -and $Mode -eq 'Update') {
+        $GitJson = & $Node $Recovery git-dependencies $Root
+        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.25' 'Could not determine which Profile dependencies require Git.') }
+        $GitDependencies = (ConvertFrom-Json -InputObject ($GitJson -join "`n")).names
+        if (@($GitDependencies).Count -gt 0) {
+            Write-Host (Get-PortableText 'repair-pnpm-store.26' '[GIT] Profile dependencies require Git: {0}' @(($($GitDependencies -join ', '))))
+            . (Join-Path $PSScriptRoot 'portable-git-install.ps1')
+            try { Install-PortableGit $Root $ProxyMode $RequestTimeoutSeconds }
+            catch { throw (Get-PortableText 'repair-pnpm-store.27' 'Automatic PortableGit setup failed. {0} Retry or provide an existing Git with -GitPath. Profile packages are still in place.' @(($($_.Exception.Message)))) }
+        }
+    }
+    $PreviousEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        & $Node @InstallArgs
+        $RepairExit = $LASTEXITCODE
+    } finally { [Console]::OutputEncoding = $PreviousEncoding }
+    exit $RepairExit
+} catch {
+    Write-Warning (Get-PortableText 'repair-pnpm-store.28' '[PNPM] {0}' @(($($_.Exception.Message))))
+    exit 1
+}
