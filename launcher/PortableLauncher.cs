@@ -7,7 +7,7 @@ using System.Windows.Forms;
 internal static class PortableLauncher
 {
     [STAThread]
-    private static void Main()
+    private static int Main()
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
         string batch = Path.Combine(root, "portable.cmd");
@@ -18,12 +18,23 @@ internal static class PortableLauncher
         try
         {
             if (!File.Exists(batch)) throw new FileNotFoundException("portable.cmd");
-            Process.Start(new ProcessStartInfo(batch) { WorkingDirectory = root, UseShellExecute = true });
+            string command = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            var start = new ProcessStartInfo(command, "/d /c portable.cmd")
+            {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+            };
+            using (Process child = Process.Start(start))
+            {
+                child.WaitForExit();
+                return child.ExitCode;
+            }
         }
         catch (Exception error)
         {
             string message = chinese ? "无法打开 Portable 选单。" : "Could not open the Portable menu.";
             MessageBox.Show(message + "\n" + error.Message, "DSH-Portable-Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
         }
     }
 }
