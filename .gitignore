@@ -1,0 +1,17 @@
+# Local development notes
+MIGRATION.md
+
+# Generated packages and private Portable data
+*.zip
+*.deploy.json
+*-deploy.json
+.credentials*
+.env*
+config/
+data/
+backup/
+cache/
+dist/
+logs/
+node_modules/
+runtime/

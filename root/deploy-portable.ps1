@@ -2,6 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$PackagePath,
+    [string]$Version,
+    [string]$NodeVersion,
+    [string]$ManifestPath,
     [string]$CredentialPath,
     [string]$Destination,
     [switch]$NonInteractive
@@ -15,6 +18,49 @@ $CredentialZip = $null
 $Stage = $null
 $ExitCode = 0
 try {
+    if ($PackagePath -and ($Version -or $ManifestPath -or $NodeVersion)) {
+        throw (Get-PortableText 'deploy.exclusive' 'Specify a main ZIP, an online version, or a deployment manifest.')
+    }
+    if ($NonInteractive -and !$PackagePath -and !(($Version -or $ManifestPath) -and $Destination)) {
+        throw (Get-PortableText 'deploy.noninteractive' 'Noninteractive deployment requires -Destination and a source selected with -PackagePath, -Version or -ManifestPath.')
+    }
+    if (!$PackagePath -and !$Version -and !$ManifestPath -and !$NonInteractive) {
+        Write-Host (Get-PortableText 'deploy.choose-zip' '  1. Deploy a Portable ZIP')
+        Write-Host (Get-PortableText 'deploy.choose-online' '  2. Download and deploy a specific DSH version')
+        Write-Host (Get-PortableText 'deploy.choose-manifest' '  3. Deploy from a configuration manifest')
+        Write-Host (Get-PortableText 'deploy.choose-exit' '  0. Return')
+        $Choice = ([string](Read-Host (Get-PortableText 'deploy.choose' 'Choose a deployment mode [1]'))).Trim()
+        switch ($Choice) {
+            { $_ -in '', '1' } {}
+            '2' {
+                $Version = ([string](Read-Host (Get-PortableText 'deploy.version-input' 'Exact DSH version (for example 0.2.2-rc.5)'))).Trim()
+                if (!$Version) { return }
+            }
+            '3' {
+                $ManifestPath = ([string](Read-Host (Get-PortableText 'deploy.manifest-input' 'Path to the deployment JSON manifest'))).Trim().Trim('"')
+                if (!$ManifestPath) { return }
+            }
+            '0' { return }
+            default { throw (Get-PortableText 'deploy.bad-choice' 'Choose one of the listed deployment modes.') }
+        }
+    }
+    if ($Version -or $ManifestPath) {
+        if (!$CredentialPath -and !$NonInteractive) {
+            $CredentialPath = ([string](Read-Host (Get-PortableText 'deploy.credentials' 'Path to the credentials ZIP (Enter to skip)'))).Trim().Trim('"')
+        }
+        if (!$Destination -and !$NonInteractive) {
+            $Destination = ([string](Read-Host (Get-PortableText 'deploy.destination' 'Path to the new deployment directory'))).Trim().Trim('"')
+        }
+        if (!$Destination) { return }
+        $DeployParameters = @{ Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination) }
+        if ($Version) { $DeployParameters.Version = $Version }
+        if ($ManifestPath) { $DeployParameters.ManifestPath = $ManifestPath }
+        if ($NodeVersion) { $DeployParameters.NodeVersion = $NodeVersion }
+        if ($CredentialPath) { $DeployParameters.CredentialPath = $CredentialPath }
+        $global:LASTEXITCODE = 0
+        & (Join-Path $PSScriptRoot 'deploy-online.ps1') @DeployParameters
+        exit $LASTEXITCODE
+    }
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -1,9 +1,9 @@
-﻿# Windows PowerShell 5.1+, no Python or global Node installation required.
+# Windows PowerShell 5.1+, no Python or global Node installation required.
 [CmdletBinding()]
 param(
     [string]$OutputPath,
     [string]$SevenZipPath,
-    [ValidateSet('Clean', 'Plugins')]
+    [ValidateSet('Clean', 'Plugins', 'Manifest')]
     [string]$Variant,
     [ValidateSet('Ask', 'Allow', 'Never')]
     [string]$SevenZipDownload = 'Ask',
@@ -152,7 +152,8 @@ function Get-PluginPayload {
                 if ($Property.Name -notmatch '^(?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+$') { throw (Get-PortableText 'package-portable.15' 'Unsupported plugin package name.') }
                 $Spec = [string]$Property.Value
                 if ($Spec -notmatch '^[A-Za-z0-9.*~^<>=| +_-]+$' -and
-                    $Spec -notmatch '^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#[A-Za-z0-9_./-]+)?$') {
+                    $Spec -notmatch '^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#[A-Za-z0-9_./-]+)?$' -and
+                    $Spec -notmatch '^https://codeload\.github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/tar\.gz/[0-9a-f]{40}\z') {
                     throw (Get-PortableText 'package-portable.16' 'Nonportable or unsupported plugin dependency spec: {0} (profile {1})' @(($($Property.Name)), ($($Profile.Name))))
                 }
                 $Dependencies[$Property.Name] = $Spec
@@ -229,13 +230,54 @@ function Test-ExcludedName([string]$Name) {
 try {
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
     if (!$Variant) {
-        if ($NonInteractive) { throw (Get-PortableText 'package-portable.26' 'Noninteractive packaging requires -Variant Clean or -Variant Plugins.') }
+        if ($NonInteractive) { throw (Get-PortableText 'package-portable.26' 'Noninteractive packaging requires -Variant Clean, Plugins, or Manifest.') }
         Write-Host ''
         Write-Host (Get-PortableText 'package-portable.27' 'Select package:')
         Write-Host (Get-PortableText 'package-portable.28' '  1. Clean (no user plugins) [default]')
         Write-Host (Get-PortableText 'package-portable.29' '  2. Plugins (installed plugins, no personal settings)')
-        $Choice = Read-PackChoice (Get-PortableText 'package-portable.30' 'Enter 1 or 2') @('1', '2') '1'
-        if ($Choice -eq '2') { $Variant = 'Plugins' } else { $Variant = 'Clean' }
+        Write-Host (Get-PortableText 'manifest.package-option' '  3. Deployment manifest only (JSON)')
+        $Choice = Read-PackChoice (Get-PortableText 'manifest.package-choice' 'Enter 1, 2, or 3') @('1', '2', '3') '1'
+        $Variant = @('Clean', 'Plugins', 'Manifest')[[int]$Choice - 1]
+    }
+    if ($Variant -eq 'Manifest') {
+        . (Join-Path $Root 'portable-manifest.ps1')
+        $Node = Join-Path $Root 'runtime\node\node.exe'
+        if (!(Test-Path -LiteralPath $Node -PathType Leaf)) {
+            throw (Get-PortableText 'manifest.no-node' 'Export the manifest from a deployed Portable installation.')
+        }
+        $Encoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $Json = & $Node (Join-Path $Root 'export-portable-manifest.cjs') $Root
+            if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'manifest.export-failed' 'Could not export the deployment manifest.') }
+        } finally { [Console]::OutputEncoding = $Encoding }
+        $Manifest = ($Json -join "`n") | ConvertFrom-Json
+        Assert-PortableDeploymentManifest $Manifest
+        if (!$OutputPath) {
+            $OutputPath = Join-Path $Root ("dist\DSH-$($Manifest.dshVersion)-$(Get-Date -Format 'yyyyMMdd-HHmmss')-deploy.json")
+        }
+        $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+        if ([IO.Path]::GetExtension($OutputPath) -ine '.json') {
+            throw (Get-PortableText 'manifest.extension' 'Manifest output filename must end in .json.')
+        }
+        if ($DryRun) {
+            Write-Host (Get-PortableText 'manifest.preview' 'Manifest for DSH {0} and {1} Profiles would be written to {2}.' @($Manifest.dshVersion, $Manifest.profiles.Count, $OutputPath))
+            exit 0
+        }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($OutputPath))
+        $TemporaryManifest = Join-Path ([IO.Path]::GetDirectoryName($OutputPath)) ('.manifest-' + [Guid]::NewGuid().ToString('N') + '.json')
+        $Stream = [IO.File]::Open($TemporaryManifest, 'CreateNew', 'Write', 'None')
+        try {
+            try {
+                $Bytes = [Text.Encoding]::UTF8.GetBytes(($Manifest | ConvertTo-Json -Depth 8) + "`n")
+                $Stream.Write($Bytes, 0, $Bytes.Length)
+            } finally { $Stream.Dispose() }
+            [IO.File]::Move($TemporaryManifest, $OutputPath)
+        } finally {
+            if ([IO.File]::Exists($TemporaryManifest)) { [IO.File]::Delete($TemporaryManifest) }
+        }
+        Write-Host (Get-PortableText 'manifest.created' 'Created deployment manifest: {0}' @($OutputPath))
+        exit 0
     }
     $VariantTag = $Variant.ToLowerInvariant()
     # Walk only explicitly approved runtime trees and files.
@@ -247,6 +289,7 @@ try {
         'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
         'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1',
         'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',
+        'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs', 'locales\zh-CN-online.json',
         'assets\project.png', 'assets\project.ico', 'assets\DSH Portable.exe'
     )
     $RequiredRuntime = @(

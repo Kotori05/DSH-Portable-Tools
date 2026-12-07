@@ -20,11 +20,11 @@ The menu opens in Simplified Chinese on Windows configured with a Chinese UI lan
 |---|---|
 | 1 | Start DSH Web |
 | 2 | Update DSH or Profile plugins |
-| 3 | Package a clean or plugin-inclusive Portable ZIP |
-| 4 | Deploy a Portable ZIP with an optional credential ZIP |
+| 3 | Package a Portable ZIP or export a deployment manifest |
+| 4 | Deploy from ZIP, a specific DSH version, or a deployment manifest |
 | 5 | Check startup requirements |
 
-The tools release contains scripts and launchers. To generate a deployable main ZIP, run option 3 from an existing Windows Portable installation with its bundled Node and DSH. Deployment takes an existing main ZIP and a new directory. See the [packaging guide](root/README-packaging.en.md) for credential scope and command-line options.
+A new machine can deploy directly from the tools release. Open option 4, choose an exact DSH version, and select a new directory. Online deployment downloads Node from Node.js and DSH from the public npm registry. To reproduce an installed profile, export its JSON manifest with option 3 and select it under option 4 on the new machine. The manifest pins Node, DSH and supported direct Profile dependencies. For offline transfer, use a main ZIP made with option 3. See the [packaging guide](root/README-packaging.en.md) for scope and command-line options.
 
 The optional `.credentials.zip` is unencrypted. Packaging requires `y` and `INCLUDE` confirmations and preserves the original file paths. Keep it private.
 

@@ -17,7 +17,11 @@ To preserve credential configuration, type `y` at the credential prompt, review 
 
 ## Deployment
 
-Open `DSH Portable Setup.exe` or `portable.cmd` and choose **4**. Select the main ZIP, optionally select the credential ZIP, and choose a new directory under an existing parent. After deployment, open `DSH Portable.exe` in the new directory. For manual deployment, extract both ZIPs to the same new directory.
+Open `DSH Portable Setup.exe` or `portable.cmd` and choose **4**. Then choose a Portable ZIP, an exact DSH version to download, or a JSON deployment manifest. With any mode, you can supply a separate credential ZIP. Choose a new directory under an existing parent. After deployment, open `DSH Portable.exe` in the new directory. For manual ZIP deployment, extract both ZIPs to the same new directory.
+
+The online installer uses a checksum-verified Windows Node ZIP from Node.js and exact DSH from the public npm registry. With an exact DSH version alone, it selects a Windows Node LTS release. Use `-NodeVersion` to pin a different stable release. An incompatible Node/DSH combination stops deployment before publishing the destination directory.
+
+Choose **3 → 3** from a deployed installation to export a JSON manifest. It records DSH, Node, direct Profile dependency versions or public GitHub commits, and the bundle selection. The new machine resolves transitive dependencies again. Sessions, user patches, plugin settings and secrets are outside the manifest. A local, private or otherwise unpinnable dependency stops export so you can review the Profile. Only import manifests you trust, since the packages they name can be loaded when DSH starts.
 
 ```powershell
 .\deploy-portable.ps1 -PackagePath 'D:\packages\portable-plugins.zip' -CredentialPath 'D:\packages\portable-plugins.credentials.zip' -Destination 'D:\DSH Portable' -NonInteractive

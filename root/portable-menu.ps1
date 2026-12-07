@@ -11,7 +11,7 @@ DeepSeek Harness Portable')
         Write-Host (Get-PortableText 'portable-menu.2' '  1. Start DSH Web')
         Write-Host (Get-PortableText 'portable-menu.3' '  2. Update DSH or Profile plugins')
         Write-Host (Get-PortableText 'portable-menu.4' '  3. Package DSH Portable')
-        Write-Host (Get-PortableText 'portable-menu.5' '  4. Deploy from Portable ZIP files')
+        Write-Host (Get-PortableText 'portable-menu.5' '  4. Deploy from ZIP, a DSH version, or a manifest')
         Write-Host (Get-PortableText 'portable-menu.6' '  5. Check startup requirements')
         Write-Host (Get-PortableText 'portable-menu.7' '  0. Exit')
         $Default = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime\node\node.exe') -PathType Leaf) { '1' } else { '4' }

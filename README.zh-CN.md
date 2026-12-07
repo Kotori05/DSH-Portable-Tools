@@ -18,10 +18,10 @@
 |---|---|
 | 1 | 启动 DSH Web |
 | 2 | 更新 DSH 或 Profile 插件 |
-| 3 | 打包纯净版或含插件版 |
-| 4 | 从主 ZIP 和可选密钥 ZIP 部署 |
+| 3 | 打包纯净版、含插件版或仅导出部署清单 |
+| 4 | 从 ZIP、指定 DSH 版本或部署清单部署 |
 | 5 | 检查启动条件 |
 
-工具发行包提供脚本和启动器。可在已有 DSH 和随包 Node 的便携目录中，通过选项 3 生成主 ZIP。部署时指定主 ZIP 和一个新目录。密钥 ZIP 使用原始相对路径，需依次输入 `y` 和 `INCLUDE` 才会生成。密钥 ZIP 未加密，请单独保管。详细参数见[打包文档](root/README-packaging.md)。
+新设备可以直接运行工具发行包，选 **4** 后输入精确的 DSH 版本，在线下载 Node 和 DSH 到新目录。要恢复现有 Profile，用选项 **3** 导出 JSON 部署清单，再到新设备用选项 **4** 导入。清单固定 Node、DSH 及支持的 Profile 直接依赖版本。离线迁移可继续用选项 **3** 生成主 ZIP。密钥 ZIP 使用原始相对路径，需依次输入 `y` 和 `INCLUDE` 才会生成。密钥 ZIP 未加密，请单独保管。详细参数见[打包文档](root/README-packaging.md)。
 
 在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build.ps1` 可重新构建图标和启动器。

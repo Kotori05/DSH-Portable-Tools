@@ -69,6 +69,14 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 ## 部署与解压使用
 
-在目标机运行 `portable.cmd`，选 **4**，输入主 ZIP、可选的 `.credentials.zip`，以及尚不存在的安装目录。部署把两个 ZIP 的内容放到同一个安装根目录，成功后再发布该目录。也可以把主包和密钥包依次解压到同一个新目录。解压完成后运行新目录中的 `portable.cmd` 选 **1** 启动 Web，或运行 `dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
+在目标机运行 `portable.cmd`，选 **4** 后选择部署方式。**1** 从主 ZIP 解包，**2** 从公网下载并安装指定 DSH 版本，**3** 按 JSON 清单部署。三个模式均支持可选的密钥 ZIP，目标目录必须尚不存在。也可以把主 ZIP 和密钥 ZIP 依次解压到同一个新目录。解压完成后运行新目录中的 `portable.cmd` 选 **1** 启动 Web，或运行 `dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
 
-首次部署时，可先解压修订包并运行其中 `root` 下的 `portable.cmd`，也可直接解压主包。已有有效 API 密钥可从原相对路径读取。需要原机安装的插件时，请选择含插件包版。压缩包适用于随包 Node 的 Windows 架构。
+首次部署时，从修订包的 `root` 启动选单即可使用在线部署。脚本从 Node.js 下载并校验 Windows ZIP，再从公共 npm 注册表安装指定 DSH 版本。默认选择匹配系统架构的 Windows Node LTS，也可传入 `-NodeVersion` 固定稳定版。
+
+在原设备上选 **3 → 3** 导出 JSON 清单，再在新设备选 **4 → 3** 导入。清单记录 DSH 和 Node 版本、Profile 的直接依赖版本或公开 GitHub 提交及插件启用列表。部署时重新解析间接依赖。清单不携带会话、用户补丁、插件设置或密钥。遇到本地、私有或无法固定版本的依赖时，导出会提示对应的包。请仅使用信任来源的清单。
+
+```powershell
+.\package-portable.cmd -Variant Manifest -NonInteractive
+.\deploy-portable.ps1 -Version 0.2.2-rc.5 -Destination 'D:\DSH Portable' -NonInteractive
+.\deploy-portable.ps1 -ManifestPath '.\DSH-deploy.json' -Destination 'D:\DSH Restored' -NonInteractive
+```
