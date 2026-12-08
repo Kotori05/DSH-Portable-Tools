@@ -29,6 +29,12 @@ Choose **3 → 3** from a deployed installation to export a JSON manifest. It re
 .\portable-tools\deploy-portable.ps1 -PackagePath 'D:\packages\portable-plugins.zip' -CredentialPath 'D:\packages\portable-plugins.credentials.zip' -Destination 'D:\DSH Portable' -NonInteractive
 ```
 
+## Network proxy
+
+After choosing online deployment by version or JSON manifest, the first prompt asks whether to use this computer's proxy settings. Updates, dependency repair that needs downloads, and 7-Zip downloads use the same prompt. Press Enter or `Y` to use configured proxy environment variables and Windows proxy settings, or `N` to connect directly. The choice applies to subsequent downloads in the same operation. If a connection through the proxy fails, you can retry explicitly in Direct mode.
+
+For automation, pass `-ProxyMode Configured` or `-ProxyMode Direct` to skip the prompt. `-NonInteractive`, or `-Yes` for the update script, uses the configured proxies if no mode was specified.
+
 ## Configuration diagnostics and recovery
 
 Choose **6** or run `portable-tools\diagnose-config.cmd` from the installation root. Startup and upgrades check the user and Web Profile patch layers with the installed DSH parser. They also check the Web Profile package manifest and pnpm workspace configuration. YAML patches accept UTF-8 with or without a BOM and CRLF or LF. The DSH Profile JSON manifest requires UTF-8 without a BOM.

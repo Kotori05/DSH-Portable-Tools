@@ -7,6 +7,7 @@ param(
     [string]$ManifestPath,
     [string]$CredentialPath,
     [string]$Destination,
+    [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
     [switch]$NonInteractive,
     [switch]$InstallCurrentTools
 )
@@ -14,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 . (Join-Path $PSScriptRoot 'portable-deployment.ps1')
 . (Join-Path $PSScriptRoot 'portable-deploy-prompt.ps1')
+. (Join-Path $PSScriptRoot 'portable-proxy.ps1')
 $ToolRoot = Get-PortableInstallRoot $PSScriptRoot
 $MainZip = $null
 $CredentialZip = $null
@@ -35,10 +37,12 @@ try {
         switch ($Choice) {
             { $_ -in '', '1' } {}
             '2' {
+                $ProxyMode = Select-PortableProxyMode $ProxyMode
                 $Version = ([string](Read-Host (Get-PortableText 'deploy.version-input' 'Exact DSH version (for example 0.2.2-rc.5)'))).Trim()
                 if (!$Version) { return }
             }
             '3' {
+                $ProxyMode = Select-PortableProxyMode $ProxyMode
                 $ManifestPath = Read-PortableDeploymentFile 'Manifest' $ToolRoot
                 if (!$ManifestPath) { return }
             }
@@ -50,12 +54,13 @@ try {
         $PackagePath = Read-PortableDeploymentFile 'Package' $ToolRoot
         if (!$PackagePath) { return }
     }
+    if ($Version -or $ManifestPath) { $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$NonInteractive }
     if (!$CredentialPath -and !$NonInteractive) { $CredentialPath = Read-PortableDeploymentFile 'Credentials' $ToolRoot }
     if (!$Destination -and !$NonInteractive) { $Destination = Read-PortableDeploymentTarget $ToolRoot }
     if (!$Destination) { return }
     $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
     if ($Version -or $ManifestPath) {
-        $DeployParameters = @{ Destination = $Destination }
+        $DeployParameters = @{ Destination = $Destination; ProxyMode = $ProxyMode }
         if ($Version) { $DeployParameters.Version = $Version }
         if ($ManifestPath) { $DeployParameters.ManifestPath = $ManifestPath }
         if ($NodeVersion) { $DeployParameters.NodeVersion = $NodeVersion }

@@ -1,23 +1,23 @@
-﻿
+
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 # Download PortableGit only after a Profile operation has confirmed it needs Git.
-function Invoke-PortableGitRequest([string]$NodeExe, [uri]$Uri, [string]$OutFile, [string]$ProxyMode, [int]$RequestTimeoutSeconds) {
-    $PreviousProxy = $env:PORTABLE_GIT_SYSTEM_PROXY
+function Invoke-PortableGitRequest([string]$NodeExe, [uri]$Uri, [string]$OutFile, $ProxySettings, [int]$RequestTimeoutSeconds) {
+    $PreviousProxy = $env:PORTABLE_GIT_PROXY_ROUTES
     try {
-        $env:PORTABLE_GIT_SYSTEM_PROXY = $null
-        if ($ProxyMode -eq 'Configured' -and !($env:NPM_CONFIG_HTTPS_PROXY -or $env:HTTPS_PROXY -or $env:ALL_PROXY -or $env:NPM_CONFIG_PROXY -or $env:HTTP_PROXY)) {
-            $SystemProxy = [Net.WebRequest]::DefaultWebProxy
-            if ($SystemProxy -and !$SystemProxy.IsBypassed($Uri)) { $env:PORTABLE_GIT_SYSTEM_PROXY = $SystemProxy.GetProxy($Uri).AbsoluteUri }
+        $Routes = @{}
+        foreach ($HostName in 'api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com') {
+            $Routes[$HostName] = Get-PortableProxyAddress $ProxySettings ([uri]"https://$HostName/")
         }
+        $env:PORTABLE_GIT_PROXY_ROUTES = ConvertTo-Json -InputObject $Routes -Compress
         $DownloadHelper = Join-Path $PSScriptRoot 'portable-git-download.cjs'
-        if ($OutFile) { & $NodeExe $DownloadHelper $Uri.AbsoluteUri $OutFile $ProxyMode $RequestTimeoutSeconds | Out-Host }
-        else { $Response = & $NodeExe $DownloadHelper $Uri.AbsoluteUri '-' $ProxyMode $RequestTimeoutSeconds }
+        if ($OutFile) { & $NodeExe $DownloadHelper $Uri.AbsoluteUri $OutFile $RequestTimeoutSeconds | Out-Host }
+        else { $Response = & $NodeExe $DownloadHelper $Uri.AbsoluteUri '-' $RequestTimeoutSeconds }
         if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'portable-git-install.1' '[GIT] Download request to {0} failed. See the [GIT] error above.' @(($($Uri.Host)))) }
         if (!$OutFile) { return ($Response -join "`n") }
-    } finally { $env:PORTABLE_GIT_SYSTEM_PROXY = $PreviousProxy }
+    } finally { $env:PORTABLE_GIT_PROXY_ROUTES = $PreviousProxy }
 }
 
-function Install-PortableGit([string]$Root, [string]$ProxyMode, [int]$RequestTimeoutSeconds) {
+function Install-PortableGit([string]$Root, $ProxySettings, [int]$RequestTimeoutSeconds) {
     $WindowsArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $Flavor = @{ AMD64 = '64-bit'; ARM64 = 'arm64'; x86 = '32-bit' }[$WindowsArch]
     if (!$Flavor) { throw (Get-PortableText 'portable-git-install.2' '[GIT] Cannot select PortableGit for Windows architecture ''{0}''. Specify a working installation with -GitPath.' @(($WindowsArch))) }
@@ -40,7 +40,7 @@ function Install-PortableGit([string]$Root, [string]$ProxyMode, [int]$RequestTim
     try {
         Write-Host (Get-PortableText 'portable-git-install.4' '[GIT] Looking up the latest stable PortableGit on GitHub...')
         $IndexUrl = [uri]'https://api.github.com/repos/git-for-windows/git/releases/latest'
-        $Release = Invoke-PortableGitRequest $NodeExe $IndexUrl '' $ProxyMode $RequestTimeoutSeconds | ConvertFrom-Json
+        $Release = Invoke-PortableGitRequest $NodeExe $IndexUrl '' $ProxySettings $RequestTimeoutSeconds | ConvertFrom-Json
         $Tag = [string]$Release.tag_name
         if ($Tag -cnotmatch '^v\d+\.\d+\.\d+\.windows\.\d+$' -or $Release.prerelease -or $Release.draft) {
             throw (Get-PortableText 'portable-git-install.5' '[GIT] The official release response did not contain a stable Git for Windows release.')
@@ -56,7 +56,7 @@ function Install-PortableGit([string]$Root, [string]$ProxyMode, [int]$RequestTim
 
         $Archive = Join-Path $Stage $Asset.name
         Write-Host ((Get-PortableText 'portable-git-install.9' '[GIT] Downloading {0} ({1:N1} MiB)...') -f $Asset.name, ($Asset.size / 1MB))
-        Invoke-PortableGitRequest $NodeExe $AssetUrl $Archive $ProxyMode $RequestTimeoutSeconds
+        Invoke-PortableGitRequest $NodeExe $AssetUrl $Archive $ProxySettings $RequestTimeoutSeconds
         if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ine $ExpectedHash) { throw (Get-PortableText 'portable-git-install.10' '[GIT] PortableGit SHA-256 verification failed.') }
 
         # The official self-extractor defaults to PortableGit beside the archive.

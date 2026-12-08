@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$Root,
     [ValidateSet('Launch', 'Update')][string]$Mode = 'Launch',
@@ -8,8 +8,9 @@ param(
     [string]$FromBackup,
     [string]$GitPath,
     [string]$CompatibilityPlan,
-    [ValidateSet('Configured', 'Direct')][string]$ProxyMode = 'Configured',
-    [ValidateRange(5, 600)][int]$RequestTimeoutSeconds = 60
+    [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
+    [ValidateRange(5, 600)][int]$RequestTimeoutSeconds = 60,
+    [Parameter(DontShow)][pscustomobject]$InheritedProxy
 )
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 
@@ -25,6 +26,7 @@ $Node = Join-Path $Root 'runtime\node\node.exe'
 $Pnpm = Join-Path $Root 'node_modules\.bin\pnpm.cmd'
 $Helper = Join-Path $PSScriptRoot 'portable-locks.cjs'
 $Recovery = Join-Path $PSScriptRoot 'portable-pnpm-repair.cjs'
+$PreviousNetwork = @{}
 
 function Read-ProfileState {
     $Json = & $Node $Helper inspect $Profile
@@ -114,6 +116,8 @@ try {
         }
         Write-Warning (Get-PortableText 'repair-pnpm-store.21' '[PNPM] No matching lockfile was found. Creating one resolves the dependency ranges again.')
     }
+    . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
+    $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$NonInteractive
     $LockedPrompt = if ($CompatibilityPlan) { (Get-PortableText 'repair.selected-lock' 'Recover from the matching lockfile with the selected version changes? [y/N]') }
         else { (Get-PortableText 'repair.existing-lock' 'Recover Web Profile dependencies from the matching lockfile? [y/N]') }
     if ($Frozen -and !$NonInteractive -and (Read-Host $LockedPrompt) -notmatch '^(y|yes)$') {
@@ -121,6 +125,11 @@ try {
     }
     if (!$Frozen -and !$NonInteractive -and (Read-Host (Get-PortableText 'repair-pnpm-store.23' 'Build a new lockfile from dependency ranges? Versions may change [y/N]')) -notmatch '^(y|yes)$') {
         throw (Get-PortableText 'repair-pnpm-store.24' 'Lockless repair was declined.')
+    }
+    $PortableProxy = $InheritedProxy
+    if (!$PortableProxy) {
+        $PortableProxy = Get-PortableProxySettings $ProxyMode
+        Set-PortableProxyEnvironment $PortableProxy $PreviousNetwork
     }
     $LockMode = if ($Frozen) { 'frozen' } else { 'unlocked' }
     $InstallArgs = @($Recovery, 'repair', $Root, $Expected, $LockMode)
@@ -135,7 +144,7 @@ try {
         if (@($GitDependencies).Count -gt 0) {
             Write-Host (Get-PortableText 'repair-pnpm-store.26' '[GIT] Profile dependencies require Git: {0}' @(($($GitDependencies -join ', '))))
             . (Join-Path $PSScriptRoot 'portable-git-install.ps1')
-            try { Install-PortableGit $Root $ProxyMode $RequestTimeoutSeconds }
+            try { Install-PortableGit $Root $PortableProxy $RequestTimeoutSeconds }
             catch { throw (Get-PortableText 'repair-pnpm-store.27' 'Automatic PortableGit setup failed. {0} Retry or provide an existing Git with -GitPath. Profile packages are still in place.' @(($($_.Exception.Message)))) }
         }
     }
@@ -149,4 +158,6 @@ try {
 } catch {
     Write-Warning (Get-PortableText 'repair-pnpm-store.28' '[PNPM] {0}' @(($($_.Exception.Message))))
     exit 1
+} finally {
+    if ($PreviousNetwork.Count) { Restore-PortableNetworkEnvironment $PreviousNetwork }
 }

@@ -7,6 +7,7 @@ param(
     [string]$Variant,
     [ValidateSet('Ask', 'Allow', 'Never')]
     [string]$SevenZipDownload = 'Ask',
+    [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
     [switch]$NonInteractive,
     [switch]$DryRun
 )
@@ -48,7 +49,7 @@ function Remove-PackTemporaryDirectory([string]$Path, [string]$Parent, [string]$
     Remove-Item -LiteralPath $FullPath -Recurse -Force
 }
 
-function Download-PortableSevenZip {
+function Download-PortableSevenZip($ProxySettings) {
     # Official download page -> official GitHub release. Extract the standalone
     # Extra tools with 7zr; 7zr itself cannot create ZIP files.
     $CacheParent = Join-Path $PSScriptRoot 'tools\7zip-portable'
@@ -62,14 +63,14 @@ function Download-PortableSevenZip {
     try {
         [Net.ServicePointManager]::SecurityProtocol = $PreviousProtocol -bor [Net.SecurityProtocolType]::Tls12
         Write-Host (Get-PortableText 'package-portable.4' 'Reading https://www.7-zip.org/download.html ...')
-        $Page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.7-zip.org/download.html' -TimeoutSec 90
+        $Page = Invoke-PortableWebRequest $ProxySettings 'https://www.7-zip.org/download.html' 90
         $Link = [regex]::Match($Page.Content, 'https://github\.com/ip7z/7zip/releases/download/(?<version>\d+\.\d+)/7z(?<build>\d+)-extra\.7z')
         if (!$Link.Success) { throw (Get-PortableText 'package-portable.5' 'Cannot find the standalone Extra download on the official 7-Zip page.') }
         $Release = 'https://github.com/ip7z/7zip/releases/download/' + $Link.Groups['version'].Value + '/'
         $Bootstrap = Join-Path $DownloadRoot '7zr.exe'
         $Extra = Join-Path $DownloadRoot 'extra.7z'
-        Invoke-WebRequest -UseBasicParsing -Uri ($Release + '7zr.exe') -OutFile $Bootstrap -TimeoutSec 180
-        Invoke-WebRequest -UseBasicParsing -Uri $Link.Value -OutFile $Extra -TimeoutSec 180
+        Invoke-PortableWebRequest $ProxySettings ($Release + '7zr.exe') 180 $Bootstrap
+        Invoke-PortableWebRequest $ProxySettings $Link.Value 180 $Extra
         $Unpacked = Join-Path $DownloadRoot 'unpacked'
         & $Bootstrap x -y -bsp0 -bso0 "-o$Unpacked" $Extra
         if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'package-portable.6' 'Cannot extract 7-Zip Extra (exit {0}).' @(($LASTEXITCODE))) }
@@ -334,7 +335,9 @@ try {
             if ($Answer -in @('y', 'yes')) { $DownloadChoice = 'Allow' } else { $DownloadChoice = 'Never' }
         }
         if ($DownloadChoice -ne 'Allow') { throw (Get-PortableText 'package-portable.48' '7-Zip download declined. Install 7-Zip or supply -SevenZipPath.') }
-        $SevenZip = Download-PortableSevenZip
+        . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
+        $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$NonInteractive
+        $SevenZip = Download-PortableSevenZip (Get-PortableProxySettings $ProxyMode)
     }
     $Files = [Collections.Generic.List[string]]::new()
     $Queue = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()

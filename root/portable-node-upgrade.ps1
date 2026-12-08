@@ -1,4 +1,4 @@
-﻿
+
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 # Dot-source from upgrade-dsh.ps1. Windows PowerShell 5.1 compatible.
 function Get-PortableNodeInfo([string]$NodeExe) {
@@ -27,25 +27,8 @@ function Invoke-NodeReleaseRequest([string]$Relative, [string]$OutFile) {
     $Download = $null
     try {
         [Net.ServicePointManager]::SecurityProtocol = $OriginalProtocol -bor [Net.SecurityProtocolType]::Tls12
-        if ($ProxyMode -eq 'Direct') {
-            $Handler.UseProxy = $false
-        } else {
-            $ProxyAddress = @($env:NPM_CONFIG_HTTPS_PROXY, $env:HTTPS_PROXY, $env:ALL_PROXY, $env:NPM_CONFIG_PROXY, $env:HTTP_PROXY) |
-                Where-Object { $_ } | Select-Object -First 1
-            $Bypass = @($env:NO_PROXY -split ',' | ForEach-Object { $_.Trim().TrimStart('.') })
-            $MatchesBypass = @($Bypass | Where-Object { $_ -and ($Uri.Host -ieq $_ -or $Uri.Host.EndsWith('.' + $_, [StringComparison]::OrdinalIgnoreCase)) })
-            if ('*' -in $Bypass -or $MatchesBypass.Count) {
-                $Handler.UseProxy = $false
-            } elseif ($ProxyAddress) {
-                $ProxyUri = [uri]$ProxyAddress
-                $Proxy = [Net.WebProxy]::new($ProxyUri)
-                if ($ProxyUri.UserInfo) {
-                    $Credentials = $ProxyUri.UserInfo -split ':', 2
-                    $Proxy.Credentials = [Net.NetworkCredential]::new([uri]::UnescapeDataString($Credentials[0]), [uri]::UnescapeDataString([string]$Credentials[1]))
-                }
-                $Handler.Proxy = $Proxy
-            }
-        }
+        if ($PortableProxy.Mode -eq 'Direct') { $Handler.UseProxy = $false }
+        else { $Handler.Proxy = Get-PortableRequestProxy $PortableProxy $Uri }
         $Response = $Client.GetAsync($Uri, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $Deadline.Token).GetAwaiter().GetResult()
         [void]$Response.EnsureSuccessStatusCode()
         $Download = $Response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()

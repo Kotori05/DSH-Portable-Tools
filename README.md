@@ -36,6 +36,10 @@ Open the menu in an installed copy, choose **3**, then choose a package type.
 
 Runtime ZIP packaging uses 7-Zip. The menu offers to download a standalone copy if needed. Manifest export writes its JSON directly. To transfer credential configuration, confirm `y` and `INCLUDE` during ZIP packaging and supply the resulting `.credentials.zip` separately during deployment. Keep that unencrypted archive private. [Packaging and migration guide](root/README-packaging.en.md)
 
+## Network proxy
+
+Online deployment, updates, dependency repair that needs downloads, and the 7-Zip download ask whether to use this computer's proxy settings. Press Enter or type `Y` to use the configured proxies, or type `N` to connect directly. Importing a local ZIP, packaging with an existing 7-Zip copy, and exporting a JSON manifest work offline. Use `-ProxyMode Configured` or `-ProxyMode Direct` to choose a mode on the command line. [Proxy options](root/README-packaging.en.md#network-proxy)
+
 ## Installed tools menu
 
 | Option | Action |

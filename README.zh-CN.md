@@ -36,6 +36,10 @@ Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的
 
 打包运行时 ZIP 需要 7-Zip。菜单可在本机没有 7-Zip 时下载独立版本。仅导出清单可直接生成 JSON。需要迁移密钥配置时，打包 ZIP 时依次输入 `y` 和 `INCLUDE`，并在部署时指定单独生成的 `.credentials.zip`。该密钥 ZIP 未加密，请单独保管。[完整打包与迁移说明](root/README-packaging.md)
 
+## 联网代理
+
+在线部署、更新、需要联网的依赖修复，以及下载 7-Zip 时，工具会先询问是否使用本机代理。回车或输入 `Y` 使用已配置的代理，输入 `N` 直接连接。已有 7-Zip 时打包、导入本地 ZIP 和仅导出 JSON 都可离线操作。命令行可用 `-ProxyMode Configured` 或 `-ProxyMode Direct` 指定本次联网方式。详细参数见[打包与迁移说明](root/README-packaging.md#联网代理)。
+
 ## 已安装版菜单
 
 | 选项 | 功能 |

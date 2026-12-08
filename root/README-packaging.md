@@ -83,6 +83,12 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 .\portable-tools\deploy-portable.ps1 -ManifestPath '.\DSH-deploy.json' -Destination 'D:\DSH Restored' -NonInteractive
 ```
 
+## 联网代理
+
+选择「在线下载并部署指定 DSH 版本」或「按 JSON 清单部署」后，第一项询问是本次是否使用本机代理。更新、需要下载依赖的修复、以及需要下载 7-Zip 的打包也使用相同选项。回车或 `Y` 使用代理环境变量和 Windows 代理配置，`N` 直接连接。这个选择会沿用到同一次操作中的后续下载。选择代理后遇到连接失败时，可明确选择直连重试。
+
+用 PowerShell 脚本自动化时，可加 `-ProxyMode Configured` 或 `-ProxyMode Direct` 跳过询问。`-NonInteractive`、以及更新脚本的 `-Yes`，未指定代理模式时沿用本机配置。
+
 ## 配置诊断与恢复
 
 在选单选 **6**，或从安装根目录运行 `portable-tools\diagnose-config.cmd`。启动前、升级前和升级后会使用当前安装的 DSH 解析器检查用户级与 Web Profile 级补丁，并检查 Web Profile 清单与 pnpm 工作区配置。补丁 YAML 支持带 BOM 和不带 BOM 的 UTF-8、CRLF 和 LF。DSH 的 Profile JSON 清单要求 UTF-8 无 BOM。

@@ -18,7 +18,7 @@ function Get-PortableToolFiles {
         'dsh.cmd', 'start.cmd', 'start-portable.ps1', 'repair-pnpm-store.ps1',
         'portable-layout.ps1', 'portable-environment.ps1', 'portable-shortcut.ps1', 'portable-presentation.ps1', 'portable-locks.cjs', 'portable-pnpm-repair.cjs',
         'upgrade-dsh.cmd', 'upgrade-dsh.ps1', 'portable-node-upgrade.ps1', 'portable-node-plan.cjs',
-        'portable-upgrade-network.ps1', 'portable-git-install.ps1', 'portable-git-download.cjs',
+        'portable-upgrade-network.ps1', 'portable-proxy.ps1', 'portable-git-install.ps1', 'portable-git-download.cjs',
         'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
         'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1', 'portable-deployment.ps1', 'portable-deploy-prompt.ps1',
         'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',

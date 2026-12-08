@@ -58,9 +58,9 @@ try {
     if ($Errors) { throw ($Errors -join "`n") }
     $Text = $Ast.Extent.Text
     $Stubs = @{
-        'Install-OnlineNode' = 'function Install-OnlineNode($Root,$Scratch,$Version) { $dir = Join-Path $Root "runtime\node"; [void][IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir "node.exe"), $Version); return $dir }'
+        'Install-OnlineNode' = 'function Install-OnlineNode($Root,$Scratch,$Version) { if ($PortableProxy.Mode -ne "Direct") { throw "Node download did not receive the selected proxy mode." }; $dir = Join-Path $Root "runtime\node"; [void][IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir "node.exe"), $Version); return $dir }'
         'Initialize-OnlinePackageEnvironment' = 'function Initialize-OnlinePackageEnvironment {}'
-        'Install-OnlineCore' = 'function Install-OnlineCore($Root,$Scratch,$NodeDir,$Version) { [IO.File]::WriteAllText((Join-Path $Root "package.json"), $Version) }'
+        'Install-OnlineCore' = 'function Install-OnlineCore($Root,$Scratch,$NodeDir,$Version) { if ($env:NO_PROXY -ne "*" -or $env:HTTPS_PROXY) { throw "npm did not receive direct-network settings." }; [IO.File]::WriteAllText((Join-Path $Root "package.json"), $Version) }'
     }
     foreach ($Name in $Stubs.Keys) {
         $Definition = $Ast.Find({param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name}, $false)
@@ -68,7 +68,7 @@ try {
         $Text = $Text.Replace($Definition.Extent.Text, $Stubs[$Name])
     }
     [IO.File]::WriteAllText($Online, $Text)
-    $output = @('3','1','1','','') | & (Join-Path $OnlineRoot 'portable-tools\portable.cmd') 2>&1 | Out-String
+    $output = @('3','n','1','1','','') | & (Join-Path $OnlineRoot 'portable-tools\portable.cmd') 2>&1 | Out-String
     Assert-Test ($LASTEXITCODE -eq 0 -and $output -match '1\. example\.json' -and $output -match 'Deployed DSH') $output
     Assert-Test ([IO.File]::ReadAllText((Join-Path $OnlineRoot 'package.json')) -eq '0.2.2-rc.5') 'Default manifest deployment did not use the extracted directory.'
     Assert-Test (Test-Path -LiteralPath (Join-Path $OnlineRoot '.env')) 'Manifest deployment did not restore the selected credential ZIP.'

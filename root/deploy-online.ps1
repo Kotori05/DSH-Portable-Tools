@@ -5,7 +5,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Destination,
     [string]$ManifestPath,
     [string]$NodeVersion,
-    [string]$CredentialPath
+    [string]$CredentialPath,
+    [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,32 +59,31 @@ function Copy-OnlineTemplates([string]$TargetRoot) {
 }
 
 function Invoke-OnlineNodeDownload([string]$Relative, [string]$Scratch, [switch]$ReadText) {
-    # PowerShell's system/explicit-proxy transport and direct fallback share the
-    # upgrade helper's timeout, TLS certificate validation and fixed origin.
     $RequestTimeoutSeconds = if ($ReadText) { 30 } else { 180 }
     $OutFile = Join-Path $Scratch ([IO.Path]::GetFileName($Relative))
+    try {
+        if ($ReadText) { return (Invoke-NodeReleaseRequest $Relative) }
+        Invoke-NodeReleaseRequest $Relative $OutFile
+        return $OutFile
+    } catch {
+        if ([IO.File]::Exists($OutFile)) { [IO.File]::Delete($OutFile) }
+    }
     $Curl = Join-Path ([Environment]::SystemDirectory) 'curl.exe'
-    foreach ($ProxyMode in 'Auto', 'Direct') {
+    if (Test-Path -LiteralPath $Curl -PathType Leaf) {
+        $Uri = [uri]('https://nodejs.org/dist/' + $Relative)
+        $Address = Get-PortableProxyAddress $PortableProxy $Uri
+        $CurlArgs = @('-q', '--fail', '--silent', '--proto', '=https', '--tlsv1.2', '--connect-timeout', '15', '--max-time', [string]$RequestTimeoutSeconds)
+        $Previous = @{}
         try {
-            if ($ReadText) { return (Invoke-NodeReleaseRequest $Relative) }
-            Invoke-NodeReleaseRequest $Relative $OutFile
-            return $OutFile
-        } catch {
-            if ([IO.File]::Exists($OutFile)) { [IO.File]::Delete($OutFile) }
-        }
-        if (Test-Path -LiteralPath $Curl -PathType Leaf) {
-            $CurlArgs = @('-q', '--fail', '--silent', '--proto', '=https', '--tlsv1.2', '--connect-timeout', '15', '--max-time', [string]$RequestTimeoutSeconds)
-            if ($ProxyMode -eq 'Direct') { $CurlArgs += @('--noproxy', '*') }
-            & $Curl @CurlArgs --output $OutFile ('https://nodejs.org/dist/' + $Relative)
+            if ($Address) { Set-PortableNetworkEnvironment @{ HTTPS_PROXY = $Address } $Previous }
+            else { $CurlArgs += @('--noproxy', '*') }
+            & $Curl @CurlArgs --output $OutFile $Uri.AbsoluteUri
             if ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($OutFile)) {
                 if ($ReadText) { return (Read-PortableUtf8 $OutFile).Text }
                 return $OutFile
             }
             if ([IO.File]::Exists($OutFile)) { [IO.File]::Delete($OutFile) }
-        }
-        if ($ProxyMode -eq 'Auto') {
-            Write-Host (Get-OnlineText 'direct' 'The default Node.js download route failed. Trying a direct HTTPS connection.')
-        }
+        } finally { Restore-PortableNetworkEnvironment $Previous }
     }
     throw (Get-OnlineText 'download' 'Could not download {0} from nodejs.org. Check connectivity, TLS and proxy settings.' @($Relative))
 }
@@ -358,6 +359,9 @@ try {
         $OnlineCatalog = Get-OnlineJson (Join-Path $PSScriptRoot 'locales\zh-CN-online.json')
     }
     if ($env:OS -ne 'Windows_NT') { throw (Get-OnlineText 'windows' 'Online Portable deployment requires Windows.') }
+    . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
+    $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$NonInteractive
+    $PortableProxy = Get-PortableProxySettings $ProxyMode
     if ($ManifestPath) {
         . (Join-Path $PSScriptRoot 'portable-manifest.ps1')
         $Manifest = Read-PortableDeploymentManifest -Path $ManifestPath
@@ -396,6 +400,7 @@ try {
     }
     $NodeDir = Install-OnlineNode $TargetRoot $Scratch $NodeVersion
     Initialize-OnlinePackageEnvironment $TargetRoot $Scratch $NodeDir
+    Set-PortableProxyEnvironment $PortableProxy $OnlineEnvironment
     $PnpmBin = Install-OnlineCore $TargetRoot $Scratch $NodeDir $Version
     if ($Manifest) {
         Install-OnlineProfiles $Manifest.profiles $TargetRoot $Scratch $Output (Join-Path $NodeDir 'node.exe') $PnpmBin $Version

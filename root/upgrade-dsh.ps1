@@ -531,7 +531,7 @@ function Initialize-UpgradeProfile([switch]$CheckOnly, [string]$CompatibilityPla
     try {
         # Run in this PowerShell process so Read-Host uses the updater's console.
         & $RepairScript -Root $Root -Mode Update -NonInteractive:$Yes -RebuildWithoutLock:$RebuildWithoutLock `
-            -GitPath $GitPath -ProxyMode $ProxyMode -RequestTimeoutSeconds $RequestTimeoutSeconds `
+            -GitPath $GitPath -ProxyMode $ProxyMode -RequestTimeoutSeconds $RequestTimeoutSeconds -InheritedProxy $PortableProxy `
             -CheckOnly:$CheckOnly -CompatibilityPlan $CompatibilityPlan | Out-Host
         $Recovered = $LASTEXITCODE -eq 0
     } finally { $env:PATH = $PreviousPath }
@@ -571,6 +571,7 @@ try {
     . (Join-Path $PSScriptRoot 'portable-integrity.ps1')
     . (Join-Path $PSScriptRoot 'portable-node-upgrade.ps1')
     . (Join-Path $PSScriptRoot 'portable-upgrade-network.ps1')
+    . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
     if ($NodeZip) {
         if (!$NodeVersion) { throw (Get-PortableText 'upgrade-dsh.24' '-NodeZip requires -NodeVersion.') }
         $NodeZip = (Resolve-Path -LiteralPath $NodeZip).Path
@@ -605,6 +606,7 @@ try {
     Write-Host (Get-PortableText 'upgrade-dsh.28' 'DeepSeek Harness Portable Updater')
     Write-Host '============================================================'
     Write-Host (Get-PortableText 'upgrade-dsh.29' 'Portable root: {0}' @(($Root)))
+    $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$Yes
     $ReinstallCurrent = $false
     if (!$Yes -and !$PluginsOnly -and !$SkipPlugins -and !$ReinstallCore -and !$Version) {
         $ModeSelected = $false
@@ -659,11 +661,9 @@ try {
         }
     }
     if (!$HasProfile) { $SkipPlugins = $true }
-    if (!$ProxyMode) {
-        $ProxyMode = 'Configured'
-        if (!$Yes -and (Read-Host (Get-PortableText 'upgrade-dsh.50' 'Use configured proxies for this upgrade? [Y/n]')) -match '^(n|no)$') { $ProxyMode = 'Direct' }
-    }
-    Set-UpgradeNetwork $ProxyMode $RequestTimeoutSeconds $PreviousNetwork
+    $PortableProxy = Get-PortableProxySettings $ProxyMode
+    Set-PortableProxyEnvironment $PortableProxy $PreviousNetwork
+    Set-UpgradeNetwork $RequestTimeoutSeconds $PreviousNetwork
     Write-Host (Get-PortableText 'upgrade-dsh.51' '[NETWORK] Proxy mode: {0}. HTTP request timeout: {1}s. npm/pnpm retry once on transient errors.' @(($ProxyMode), (${RequestTimeoutSeconds})))
     $GitAvailable = Add-PortableGitToPath $Root $GitPath
 

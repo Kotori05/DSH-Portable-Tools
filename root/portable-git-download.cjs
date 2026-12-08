@@ -9,23 +9,19 @@ const npmRequire = createRequire(path.join(path.dirname(process.execPath), 'node
 const fetch = npmRequire('make-fetch-happen');
 const hosts = new Set(['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 
-function requestOptions(url, mode, signal) {
+function requestOptions(url, routes, signal) {
   const options = {
     headers: { 'User-Agent': 'DSH-Portable-Updater/1.0' }, signal,
     redirect: 'manual', retry: 0, cache: 'no-store',
   };
-  const bypass = (process.env.NO_PROXY || '').split(',').map(value => value.trim().toLowerCase().replace(/^\./, ''));
-  if (mode === 'Direct' || bypass.some(host => host === '*' || url.hostname === host || url.hostname.endsWith(`.${host}`))) {
-    options.agent = false;
-  } else {
-    options.proxy = process.env.NPM_CONFIG_HTTPS_PROXY || process.env.HTTPS_PROXY || process.env.ALL_PROXY ||
-      process.env.NPM_CONFIG_PROXY || process.env.HTTP_PROXY || process.env.PORTABLE_GIT_SYSTEM_PROXY;
-    options.noProxy = process.env.NO_PROXY;
-  }
+  const proxy = routes[url.hostname];
+  if (proxy) options.proxy = proxy;
+  else options.agent = false;
   return options;
 }
 
-async function download(url, outFile, mode, timeoutSeconds) {
+async function download(url, outFile, timeoutSeconds) {
+  const routes = JSON.parse(process.env.PORTABLE_GIT_PROXY_ROUTES || '{}');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
   try {
@@ -34,7 +30,7 @@ async function download(url, outFile, mode, timeoutSeconds) {
       if (url.protocol !== 'https:' || url.port || url.username || url.password || !hosts.has(url.hostname)) {
         throw new Error(text('The download URL is outside the allowed GitHub HTTPS endpoints.'));
       }
-      response = await fetch(url.href, requestOptions(url, mode, controller.signal));
+      response = await fetch(url.href, requestOptions(url, routes, controller.signal));
       const location = response.headers.get('location');
       if (![301, 302, 303, 307, 308].includes(response.status) || !location) break;
       response.body?.destroy();
@@ -73,8 +69,8 @@ async function download(url, outFile, mode, timeoutSeconds) {
   }
 }
 
-const [url, outFile, mode, timeout] = process.argv.slice(2);
-download(new URL(url), outFile === '-' ? undefined : outFile, mode, Number(timeout)).catch(error => {
+const [url, outFile, timeout] = process.argv.slice(2);
+download(new URL(url), outFile === '-' ? undefined : outFile, Number(timeout)).catch(error => {
   console.error(`[GIT] ${error.message}`);
   process.exitCode = 1;
 });

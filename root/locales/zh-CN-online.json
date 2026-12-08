@@ -1,6 +1,5 @@
 {
   "linked": "部署路径不能使用符号链接或联接点：{0}",
-  "direct": "默认下载线路无法连接 Node.js 下载站，正在尝试 HTTPS 直连。",
   "download": "无法从 nodejs.org 下载 {0}。请检查网络连接、TLS 和代理设置。",
   "architecture": "没有适用于 {0} 的 Windows Node.js ZIP。",
   "noNode": "官方发布列表中找不到受支持的 Windows Node.js LTS ZIP。可以使用 -NodeVersion 指定稳定版本。",

@@ -1,7 +1,7 @@
-﻿
+
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 # Dot-source from upgrade-dsh.ps1. Windows PowerShell 5.1 compatible.
-function Set-UpgradeNetwork([string]$Mode, [int]$TimeoutSeconds, [hashtable]$PreviousEnvironment) {
+function Set-UpgradeNetwork([int]$TimeoutSeconds, [hashtable]$PreviousEnvironment) {
     $Network = @{
         NPM_CONFIG_FETCH_TIMEOUT = [string]($TimeoutSeconds * 1000)
         NPM_CONFIG_FETCH_RETRIES = '1'
@@ -11,41 +11,20 @@ function Set-UpgradeNetwork([string]$Mode, [int]$TimeoutSeconds, [hashtable]$Pre
     foreach ($Name in @($Network.Keys)) {
         $Network[($Name -replace '^NPM_', 'PNPM_')] = $Network[$Name]
     }
-    if ($Mode -eq 'Direct') {
-        $Network.NO_PROXY = '*'
-        $Network.NPM_CONFIG_NOPROXY = '*'
-        $Network.NPM_CONFIG_PROXY = 'null'
-        $Network.NPM_CONFIG_HTTPS_PROXY = 'null'
-        $Network.PNPM_CONFIG_PROXY = 'false'
-        $Network.PNPM_CONFIG_HTTPS_PROXY = 'null'
-        $Network.PNPM_CONFIG_HTTP_PROXY = 'null'
-        $Network.PNPM_CONFIG_NO_PROXY = '*'
-        foreach ($Name in 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'PROXY', 'NPM_CONFIG_HTTP_PROXY') {
-            $Network[$Name] = $null
-        }
-    }
-    # For Git dependencies, libcurl applies a low-speed timeout. Also override Git's own proxy in Direct mode.
+    # For Git dependencies, libcurl applies a low-speed timeout.
     $GitIndex = 0
     if ($env:GIT_CONFIG_COUNT -and ![int]::TryParse($env:GIT_CONFIG_COUNT, [ref]$GitIndex)) {
         throw (Get-PortableText 'portable-upgrade-network.1' 'Invalid GIT_CONFIG_COUNT in the current environment.')
     }
     if ($GitIndex -lt 0) { throw (Get-PortableText 'portable-upgrade-network.2' 'Invalid GIT_CONFIG_COUNT in the current environment.') }
     $GitOptions = [ordered]@{ 'http.lowSpeedLimit' = '1'; 'http.lowSpeedTime' = [string]$TimeoutSeconds }
-    if ($Mode -eq 'Direct') {
-        # Git treats an empty process environment variable as missing. The highest-priority
-        # command configuration accepts an explicitly empty proxy value.
-        $Network.GIT_CONFIG_PARAMETERS = ([string]$env:GIT_CONFIG_PARAMETERS + " 'http.proxy='").Trim()
-    }
     foreach ($Key in $GitOptions.Keys) {
         $Network["GIT_CONFIG_KEY_$GitIndex"] = $Key
         $Network["GIT_CONFIG_VALUE_$GitIndex"] = $GitOptions[$Key]
         $GitIndex++
     }
     $Network.GIT_CONFIG_COUNT = [string]$GitIndex
-    foreach ($Name in $Network.Keys) {
-        $PreviousEnvironment[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process')
-        [Environment]::SetEnvironmentVariable($Name, $Network[$Name], 'Process')
-    }
+    Set-PortableNetworkEnvironment $Network $PreviousEnvironment
 }
 
 function Invoke-UpgradeNpm([string]$NodeExe, [string]$Label, [string[]]$Arguments) {
