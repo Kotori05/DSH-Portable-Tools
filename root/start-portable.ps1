@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [ValidateRange(0, 65535)][int]$Port = 3080,
     [string]$BindAddress = '127.0.0.1',
@@ -11,16 +11,12 @@ param(
 
 
 $ErrorActionPreference = 'Stop'
-$Root = $PSScriptRoot
-. (Join-Path $Root 'portable-environment.ps1')
+$Root = Get-PortableInstallRoot $PSScriptRoot
+. (Join-Path $PSScriptRoot 'portable-environment.ps1')
 Set-PortableEnvironment $Root
 $Node = Join-Path $Root 'runtime\node\node.exe'
-$Npm = Join-Path $Root 'runtime\node\npm.cmd'
 $Pnpm = Join-Path $Root 'node_modules\.bin\pnpm.cmd'
 $Dsh = Join-Path $Root 'node_modules\.bin\dsh.cmd'
-$OpenAlexHelper = Join-Path $Root 'portable-openalex.cjs'
-$Overlay = $null
-$OverlayCreated = $false
 
 function Get-BindError([Net.IPAddress]$Address, [int]$TcpPort) {
     $Listener = [Net.Sockets.TcpListener]::new($Address, $TcpPort)
@@ -134,28 +130,6 @@ function Select-WebPort([Net.IPAddress]$Address, [int]$FirstPort) {
     return 0
 }
 
-function Get-OpenAlexState {
-    $Json = & $Node $OpenAlexHelper --inspect
-    if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'start-portable.13' 'Could not inspect the OpenAlex profile configuration.') }
-    return ConvertFrom-Json -InputObject ($Json -join "`n")
-}
-
-function Restore-OpenAlex {
-    $Directory = Join-Path $Root 'tools\openalex'
-    if (!(Test-Path -LiteralPath $Npm -PathType Leaf)) { throw (Get-PortableText 'start-portable.14' 'Portable npm is missing: {0}' @(($Npm))) }
-    foreach ($Path in @((Join-Path $Root 'tools'), $Directory, (Join-Path $Directory 'node_modules'))) {
-        if ((Test-Path -LiteralPath $Path) -and
-            ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw (Get-PortableText 'start-portable.15' 'Replace the linked directory with a local directory before repair: {0}' @(($Path)))
-        }
-    }
-    Push-Location -LiteralPath $Directory
-    try {
-        & $Npm ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'start-portable.16' 'npm ci failed (exit {0}).' @(($LASTEXITCODE))) }
-    } finally { Pop-Location }
-}
-
 function Find-PortableEdge {
     foreach ($Hive in @('HKCU:', 'HKLM:')) {
         foreach ($AppPaths in @('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths')) {
@@ -202,7 +176,7 @@ try {
         ($Address.IsIPv4MappedToIPv6 -and $Address.MapToIPv4().Equals([Net.IPAddress]::Any))) {
         throw (Get-PortableText 'start-portable.22' 'Specify one concrete local IP address with -BindAddress.')
     }
-    foreach ($Required in @($Node, $Pnpm, $Dsh, $OpenAlexHelper)) {
+    foreach ($Required in @($Node, $Pnpm, $Dsh)) {
         if (!(Test-Path -LiteralPath $Required -PathType Leaf)) { throw (Get-PortableText 'start-portable.23' 'Required portable file missing: {0}' @(($Required))) }
     }
     if (!$CheckOnly) {
@@ -220,7 +194,10 @@ try {
     Write-Host (Get-PortableText 'start-portable.29' 'Node     = {0}' @(($NodeVersion)))
     Write-Host (Get-PortableText 'start-portable.30' 'pnpm     = {0}' @(($PnpmVersion)))
 
-    $RepairFlags = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'repair-pnpm-store.ps1'), '-Root', $Root)
+    . (Join-Path $PSScriptRoot 'portable-integrity.ps1')
+    $Integrity = Assert-PortableIntegrity $Root -PassThru
+
+    $RepairFlags = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'repair-pnpm-store.ps1'), '-Root', $Root)
     if ($NonInteractive) { $RepairFlags += '-NonInteractive' }
     if ($CheckOnly) { $RepairFlags += '-CheckOnly' }
     & powershell.exe @RepairFlags
@@ -230,46 +207,6 @@ try {
         if (!$NonInteractive -and (Read-Host (Get-PortableText 'start-portable.32' 'Continue starting DSH? [y/N]')) -notmatch '^(y|yes)$') { throw (Get-PortableText 'start-portable.33' 'Startup canceled.') }
     }
 
-    $OpenAlexCheckOk = $true
-    try {
-        $OpenAlex = Get-OpenAlexState
-    } catch {
-        $OpenAlexCheckOk = $false
-        $OpenAlex = $null
-        Write-Warning (Get-PortableText 'start-portable.34' '[OpenAlex] {0}' @(($($_.Exception.Message))))
-    }
-    if ($OpenAlex.configured -and !$OpenAlex.entry) {
-        Write-Warning (Get-PortableText 'start-portable.35' '[OpenAlex] {0}' @(($($OpenAlex.problem))))
-        if (!$OpenAlex.manifest -or !$OpenAlex.lock) {
-            Write-Warning (Get-PortableText 'start-portable.36' '[OpenAlex] Restore both tools\openalex\package.json and package-lock.json to enable locked recovery.')
-        } elseif (!$CheckOnly -and !$NonInteractive -and
-            (Read-Host (Get-PortableText 'start-portable.37' 'Restore OpenAlex from its npm lockfile? npm ci rebuilds its node_modules [y/N]')) -match '^(y|yes)$') {
-            try {
-                Restore-OpenAlex
-                $OpenAlex = Get-OpenAlexState
-                if (!$OpenAlex.entry) { throw $OpenAlex.problem }
-            } catch {
-                Write-Warning (Get-PortableText 'start-portable.38' '[OpenAlex] {0}' @(($($_.Exception.Message))))
-            }
-        } elseif ($NonInteractive -or $CheckOnly) {
-            Write-Host (Get-PortableText 'start-portable.39' '[OpenAlex] Run start.cmd interactively to offer locked recovery.')
-        }
-    }
-    if ($OpenAlex.entry) { Write-Host (Get-PortableText 'start-portable.40' '[OpenAlex] Verified entry: {0}' @(($($OpenAlex.entry)))) }
-
-    $DshArgs = @('--profile', 'web')
-    if (!$CheckOnly -and $OpenAlex.configured) {
-        $Overlay = Join-Path $Root ('cache\portable-openalex-' + [Guid]::NewGuid().ToString('N') + '.yml')
-        $Action = if ($OpenAlex.entry) { 'run' } else { 'disable' }
-        if ($Action -eq 'disable') { Write-Warning (Get-PortableText 'start-portable.41' '[OpenAlex] The local MCP will be skipped for this launch.') }
-        & $Node $OpenAlexHelper --overlay $Overlay $Action
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning (Get-PortableText 'start-portable.42' '[OpenAlex] Could not prepare the launch overlay. DSH will use the original profile.')
-        } else {
-            $OverlayCreated = $true
-            $DshArgs += @('--patch', $Overlay)
-        }
-    }
     $SelectedPort = Select-WebPort $Address $Port
     $OriginHost = if ($Address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6) { "[$Address]" } else { $Address.ToString() }
     if ($SelectedPort) {
@@ -278,8 +215,11 @@ try {
         Write-Host (Get-PortableText 'start-portable.44' '[PORT] Windows can assign a port. DSH will print the Web address when it starts.')
     }
     if ($CheckOnly) {
-        $ExitCode = if ($StoreOk -and $OpenAlexCheckOk -and (!$OpenAlex.configured -or $OpenAlex.entry)) { 0 } else { 1 }
+        $ExitCode = if ($StoreOk) { 0 } else { 1 }
     } else {
+        $DshArgs = @('--profile', 'web')
+        $DotPatch = $Integrity.files | Where-Object { $_.scope -eq 'user-dot' -and $_.state -in 'ok','suspect' }
+        if ($DotPatch) { $DshArgs += @('--patch', $DotPatch.path) }
         $DshArgs += @('--host', $Address.ToString(), '--port', [string]$SelectedPort)
         $Edge = $null
         if (!$NoOpen -and !$env:SSH_CONNECTION -and !$env:SSH_TTY) { $Edge = Find-PortableEdge }
@@ -313,7 +253,6 @@ try {
 } catch {
     Write-Warning (Get-PortableText 'start-portable.46' '[START] {0}' @(($($_.Exception.Message))))
 } finally {
-    if ($OverlayCreated) { Remove-Item -LiteralPath $Overlay -ErrorAction SilentlyContinue }
     Pop-Location
     if (!$NoPause -and !$NonInteractive -and !$CheckOnly) { [void](Read-Host (Get-PortableText 'start-portable.47' 'Press Enter to close')) }
 }

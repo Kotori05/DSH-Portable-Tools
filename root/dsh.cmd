@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "ROOT=%~dp0"
+for %%D in ("%~dp0.") do if /I "%%~nxD"=="portable-tools" for %%R in ("%~dp0..") do set "ROOT=%%~fR\"
 set "DSH_HOME=%ROOT%data"
 set "NPM_CONFIG_CACHE=%ROOT%cache\npm"
 set "NPM_CONFIG_USERCONFIG=%ROOT%config\npmrc"

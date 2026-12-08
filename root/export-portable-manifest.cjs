@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const text = require('./portable-i18n.cjs');
+const { readJson: readPortableJson } = require('./portable-utf8.cjs');
 const { readProfile } = require('./portable-locks.cjs');
 
 const packageName = /^(?:@[a-z0-9_][a-z0-9_.-]*\/)?[a-z0-9_][a-z0-9_.-]*$/;
@@ -16,7 +17,7 @@ function assertLocal(file) {
 
 function readJson(file) {
   assertLocal(file);
-  return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  return readPortableJson(file);
 }
 
 function pinDependency(dir, lock, name, spec) {

@@ -7,7 +7,8 @@ param(
     [string]$ManifestPath,
     [string]$CredentialPath,
     [string]$Destination,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [switch]$InstallCurrentTools
 )
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 
@@ -82,8 +83,14 @@ try {
     $MainEntries = @(Get-PortableZipEntries $MainZip)
     $Names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($File in $MainEntries) { [void]$Names.Add($File.Name) }
-    foreach ($Required in 'start.cmd', 'start-portable.ps1', 'dsh.cmd', 'package.json', 'runtime/node/node.exe', 'node_modules/.bin/dsh.cmd', 'node_modules/@deepseek-ai/dsh/package.json') {
+    foreach ($Required in 'package.json', 'runtime/node/node.exe', 'node_modules/.bin/dsh.cmd', 'node_modules/@deepseek-ai/dsh/package.json') {
         if (!$Names.Contains($Required)) { throw (Get-PortableText 'deploy-portable.6' 'Main ZIP does not contain a Portable installation: missing {0}' @(($Required))) }
+    }
+    $LegacyTools = $Names.Contains('start.cmd') -and $Names.Contains('start-portable.ps1') -and $Names.Contains('dsh.cmd')
+    $NestedTools = $Names.Contains('portable-tools/portable-menu.ps1') -and $Names.Contains('portable-tools/portable.cmd')
+    $CurrentLayout = $NestedTools -and $Names.Contains('portable.cmd') -and !$Names.Contains('DSH Portable.exe')
+    if (!$LegacyTools -and !$NestedTools) {
+        throw (Get-PortableText 'layout.archive-tools' 'The ZIP does not contain a supported Portable tools layout.')
     }
     $CredentialEntries = @()
     if ($CredentialPath) {
@@ -118,19 +125,14 @@ try {
             Write-Progress -Activity (Get-PortableText 'deploy-portable.13' 'Deploying DSH Portable') -Status (Get-PortableText 'deploy-portable.14' '{0} / {1} files' @(($Count), ($($Names.Count)))) -PercentComplete ([int](100 * $Count / $Names.Count))
         }
     }
-    if ($Names.Contains('portable.cmd') -and !$Names.Contains('DSH Portable.exe')) {
-        $InstalledLauncher = Join-Path $PSScriptRoot 'assets\DSH Portable.exe'
-        if (Test-Path -LiteralPath $InstalledLauncher -PathType Leaf) {
-            [IO.File]::Copy($InstalledLauncher, (Join-Path $Stage 'DSH Portable.exe'), $false)
-            [void]$Names.Add('DSH Portable.exe')
-        }
+    if ($InstallCurrentTools -or !$CurrentLayout) {
+        Install-PortableToolFiles $PSScriptRoot $Stage -BackupFlatTools:($LegacyTools -or $Names.Contains('DSH Portable.exe'))
     }
+    Write-PortableMenuCommand $Stage
     [IO.Directory]::Move($Stage, $Output)
     $Stage = $null
     Write-Host (Get-PortableText 'deploy-portable.15' 'Deployed: {0}' @(($Output)))
-    $EntryPoint = if ($Names.Contains('DSH Portable.exe')) { 'DSH Portable.exe' }
-        elseif ($Names.Contains('portable.cmd')) { 'portable.cmd' }
-        else { 'start.cmd' }
+    $EntryPoint = 'portable.cmd'
     Write-Host (Get-PortableText 'deploy-portable.16' 'Open {0} in the deployment directory to use DSH.' @(($EntryPoint)))
 } catch {
     Write-Warning (Get-PortableText 'deploy-portable.17' 'Deployment failed: {0}' @(($($_.Exception.Message))))

@@ -4,15 +4,38 @@
 
 [English](README.md)
 
-用于启动、更新、打包和部署 DeepSeek Harness 便携版的 Windows 工具。支持 Windows PowerShell 5.1。打包使用 7-Zip，部署使用系统提供的 ZIP 支持。
+Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的工具，支持 Windows PowerShell 5.1。
 
-## 安装和使用
+## 首次部署
 
-1. 解压工具发行包。首次部署时运行 `root` 中带便携盒图标的 `DSH Portable Setup.exe`，从选单进入部署。
-2. 已有便携版时，将 `root` 的内容复制到与 `dsh.cmd` 同级的目录。可通过启动器或 `portable.cmd` 打开选单。
-3. 部署完成后，打开新目录中带发光礼盒图标的 `DSH Portable.exe`。
+1. 从 [GitHub Releases](../../releases/latest) 下载 **`DSH-Portable-Tools.zip`**，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `DSH Portable Setup.lnk`。也可直接运行里面的 `portable-tools\portable.cmd`。
+2. 在部署菜单选择来源，再输入新安装目录的路径。安装目录须位于已存在的上级目录下，且尚未创建。例如，工具解压在 `D:\Downloads\DeepSeekHarness` 时，可安装到 `D:\Apps\DeepSeekHarness`，前提是 `D:\Apps` 已存在。
 
-系统界面是中文时，默认使用简体中文。其他语言默认使用英文。启动前可将 `DSH_PORTABLE_LANG` 设为 `zh-CN` 或 `en`，覆盖本次选单语言。pnpm、Git、DSH 等外部程序使用各自的语言设置。
+   | 选项 | 部署来源 |
+   |---|---|
+   | 1 | 已打包的纯净版或含插件版 ZIP |
+   | 2 | 指定 DSH 版本，例如 `0.2.2-rc.5`。脚本在线下载 Node 和 DSH |
+   | 3 | 部署清单 JSON。脚本按清单中的版本在线安装 |
+
+3. 部署完成后，在新安装目录双击 `portable.cmd`，按 **1** 启动 DSH Web。快捷方式首次运行时会自动应用解压目录里的自定义图标。
+
+## 更新已有安装中的工具
+
+退出 DSH 并关闭便携工具菜单。解压新工具 ZIP，把其中的 `portable-tools` 文件夹合并到现有 DSH 安装根目录，替换同名工具文件。可把 `DSH Portable Setup.lnk` 一并复制到安装根目录。随后从快捷方式或 `portable-tools\portable.cmd` 打开菜单。需要更新 DSH 或插件时，选择 **2**。
+
+## 打包与迁移
+
+从已安装的便携版菜单选 **3**，然后选择包的类型。
+
+| 选项 | 产物 | 迁移用法 |
+|---|---|---|
+| 1 | 纯净版 ZIP，包含 DSH、Node 和完整部署及打包工具 | 在目标机直接解压并运行根目录的 `portable.cmd`，也可用部署菜单的 **1** 导入 |
+| 2 | 含插件版 ZIP，另包含已安装的 Profile 插件和可移植的配置 | 与纯净版 ZIP 的用法相同，解压后的安装也能再次打包 |
+| 3 | 单个部署清单 JSON，记录 DSH、Node 和受支持的 Profile 依赖版本 | 在目标机解压工具发行 ZIP，从首次部署菜单选 **3** 导入 JSON |
+
+打包运行时 ZIP 需要 7-Zip。菜单可在本机没有 7-Zip 时下载独立版本。仅导出清单可直接生成 JSON。需要迁移密钥配置时，打包 ZIP 时依次输入 `y` 和 `INCLUDE`，并在部署时指定单独生成的 `.credentials.zip`。该密钥 ZIP 未加密，请单独保管。[完整打包与迁移说明](root/README-packaging.md)
+
+## 已安装版菜单
 
 | 选项 | 功能 |
 |---|---|
@@ -21,7 +44,11 @@
 | 3 | 打包纯净版、含插件版或仅导出部署清单 |
 | 4 | 从 ZIP、指定 DSH 版本或部署清单部署 |
 | 5 | 检查启动条件 |
+| 6 | 诊断和恢复配置 |
+| 7 | 修复 Web Profile 依赖 |
 
-新设备可以直接运行工具发行包，选 **4** 后输入精确的 DSH 版本，在线下载 Node 和 DSH 到新目录。要恢复现有 Profile，用选项 **3** 导出 JSON 部署清单，再到新设备用选项 **4** 导入。清单固定 Node、DSH 及支持的 Profile 直接依赖版本。离线迁移可继续用选项 **3** 生成主 ZIP。密钥 ZIP 使用原始相对路径，需依次输入 `y` 和 `INCLUDE` 才会生成。密钥 ZIP 未加密，请单独保管。详细参数见[打包文档](root/README-packaging.md)。
+系统界面是中文时默认使用简体中文，其他语言默认使用英文。可在启动前设置 `DSH_PORTABLE_LANG=zh-CN` 或 `DSH_PORTABLE_LANG=en`。遇到乱码或配置解析失败时，选 **6** 查看受影响的文件和解析位置，也可从验证通过的备份分别恢复用户级和 Web Profile 级补丁。[配置诊断与恢复](root/README-packaging.md#配置诊断与恢复)
 
-在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build.ps1` 可重新构建图标和启动器。
+## 构建工具发行包
+
+在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build-release-zip.ps1`，产物为 `dist/DSH-Portable-Tools.zip`。

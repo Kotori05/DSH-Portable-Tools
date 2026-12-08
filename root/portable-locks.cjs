@@ -20,9 +20,7 @@ const ordinarySpec = /^[a-z0-9.*~^<>=| +_-]+$/i;
 const githubSpec = /^github:[a-z0-9_.-]+\/[a-z0-9_.-]+(?:#[a-z0-9_./-]+)?$/i;
 const publicTarball = /^https:\/\/(?:registry\.npmjs\.org\/(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+\/-\/[a-z0-9_.+-]+\.tgz|codeload\.github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/tar\.gz\/[0-9a-f]{40})$/i;
 
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-}
+const { readJson, readUtf8 } = require('./portable-utf8.cjs');
 
 function readProfile(dir, lockFile = path.join(dir, 'pnpm-lock.yaml')) {
   const manifest = readJson(path.join(dir, 'package.json'));
@@ -31,7 +29,7 @@ function readProfile(dir, lockFile = path.join(dir, 'pnpm-lock.yaml')) {
   let lockProblem;
   if (lockExists) {
     try {
-      lock = yaml.parse(fs.readFileSync(lockFile, 'utf8'));
+      lock = yaml.parse(readUtf8(lockFile));
       const importer = lock?.importers?.['.'];
       if (!importer) throw new Error(text('No root importer in the pnpm lockfile.'));
       for (const field of dependencyFields) {
@@ -74,7 +72,7 @@ function checkProfile(dir) {
     if (!packageName.test(name)) throw new Error(text('Invalid bundle name in the Web profile manifest.'));
     if (Object.hasOwn(wanted, name) && !installed.has(name)) continue;
     const local = path.join(modules, name);
-    const shipped = path.join(__dirname, 'node_modules', name);
+    const shipped = path.resolve(dir, '..', '..', '..', 'node_modules', name);
     const dirToCheck = installed.has(name) || fs.existsSync(path.join(local, 'package.json')) ? local : shipped;
     try {
       const pkg = installed.get(name) || readJson(path.join(dirToCheck, 'package.json'));
@@ -88,7 +86,7 @@ function checkProfile(dir) {
   }
   let storeDir;
   try {
-    const metadata = yaml.parse(fs.readFileSync(path.join(modules, '.modules.yaml'), 'utf8'));
+    const metadata = yaml.parse(readUtf8(path.join(modules, '.modules.yaml')));
     if (typeof metadata?.storeDir === 'string') storeDir = metadata.storeDir;
   } catch {
     // Older archives omit this file. A malformed file follows the same repair path.
@@ -153,48 +151,13 @@ function exportProfileLock(dir) {
   return yaml.stringify(lock, { lineWidth: 0 });
 }
 
-function exportOpenAlex(dir) {
-  const manifest = readJson(path.join(dir, 'package.json'));
-  const lock = readJson(path.join(dir, 'package-lock.json'));
-  const name = '@cyanheads/openalex-mcp-server';
-  const spec = manifest.dependencies?.[name];
-  assertFields(manifest.dependencies, [name]);
-  if (Object.keys(manifest.devDependencies || {}).length || Object.keys(manifest.optionalDependencies || {}).length ||
-    !spec || !ordinarySpec.test(spec) || lock.lockfileVersion !== 3 || lock.packages?.['']?.dependencies?.[name] !== spec ||
-    !lock.packages[`node_modules/${name}`]) throw new Error(text('OpenAlex manifests are not a matching npm project.'));
-  const safeManifest = { name: 'openalex', version: '1.0.0', private: true, dependencies: { [name]: spec } };
-  const safeLock = { name: safeManifest.name, version: safeManifest.version, lockfileVersion: 3, requires: true, packages: {} };
-  safeLock.packages[''] = { name: safeManifest.name, version: safeManifest.version, dependencies: safeManifest.dependencies };
-  const fields = ['version', 'resolved', 'integrity', 'dev', 'optional', 'devOptional', 'peer', 'inBundle', 'hasInstallScript',
-    'hasShrinkwrap', 'dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta', 'bin', 'engines', 'os', 'cpu', 'libc'];
-  for (const [key, item] of Object.entries(lock.packages)) {
-    if (!key) continue;
-    if (!/^(?:node_modules\/(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+)(?:\/node_modules\/(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+)*$/i.test(key) ||
-      item.link || !item.resolved || !publicTarball.test(item.resolved) || !/^sha(?:1|256|384|512)-[a-z0-9+/=]+$/i.test(item.integrity)) {
-      throw new Error(text('OpenAlex lockfile contains a dependency outside the public npm graph.'));
-    }
-    const safe = {};
-    for (const field of fields) {
-      if (!Object.hasOwn(item, field)) continue;
-      assertPortablePnpmValue(item[field]);
-      safe[field] = item[field];
-    }
-    safeLock.packages[key] = safe;
-  }
-  return {
-    manifest: JSON.stringify(safeManifest, null, 2) + '\n',
-    lock: JSON.stringify(safeLock, null, 2) + '\n',
-  };
-}
-
 module.exports = { readProfile, checkProfile };
 
 if (require.main === module) {
   try {
     const [mode, dir] = process.argv.slice(2);
     const result = mode === 'inspect' ? JSON.stringify(checkProfile(dir))
-      : mode === 'export-profile' ? exportProfileLock(dir)
-        : mode === 'export-openalex' ? JSON.stringify(exportOpenAlex(dir)) : undefined;
+      : mode === 'export-profile' ? exportProfileLock(dir) : undefined;
     if (result === undefined) throw new Error(text('Unknown lockfile operation.'));
     // Keep native stdout readable under Windows PowerShell 5.1 legacy code pages.
     const output = mode === 'export-profile' ? result : result.replace(/[^\x00-\x7f]/g, char =>

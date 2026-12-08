@@ -1,6 +1,11 @@
 # Local development notes
 MIGRATION.md
 
+# Generated launcher files
+/root/DSH Portable Setup.exe
+/root/assets/DSH Portable.exe
+/root/assets/*.ico
+
 # Generated packages and private Portable data
 *.zip
 *.deploy.json

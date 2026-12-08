@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { readProfile, checkProfile } = require('./portable-locks.cjs');
 const text = require('./portable-i18n.cjs');
+const { readJson } = require('./portable-utf8.cjs');
 
 const lockName = 'pnpm-lock.yaml';
 const manifestNames = ['package.json', lockName, 'pnpm-workspace.yaml'];
@@ -55,8 +56,8 @@ function assertGitAvailable(manifest) {
 
 function applyCompatibilityPins(root, manifest, planFile) {
   if (!planFile) return { pins: [], changed: false };
-  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-  const core = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), 'utf8'));
+  const plan = readJson(planFile);
+  const core = readJson(path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'));
   if (plan.targetVersion !== core.version || !Array.isArray(plan.pins)) {
     throw new Error(text('The Profile recovery plan does not match the installed DSH version. Run the updater again.'));
   }
@@ -145,7 +146,7 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
       }
       if (frozen && !fs.readFileSync(liveLock).equals(lockBytes)) throw new Error(text('The frozen lockfile changed during installation.'));
       for (const { name, version } of pins) {
-        const installed = JSON.parse(fs.readFileSync(path.join(modules, name, 'package.json'), 'utf8'));
+        const installed = readJson(path.join(modules, name, 'package.json'));
         if (installed.version !== version) {
           throw new Error(text('Recovery expected {name}@{expected}, found {actual}.', { name, expected: version, actual: installed.version }));
         }

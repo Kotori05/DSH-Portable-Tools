@@ -1,24 +1,25 @@
 # Portable DSH 打包
 
-运行 `portable.cmd`，选 **3** 打包。也可直接运行 `package-portable.cmd`。控制台会先让你选择纯净版或含插件包版。
+运行 `portable.cmd`，选 **3**。也可从安装根目录直接运行 `portable-tools\package-portable.cmd`。
 
 依赖 Windows PowerShell 5.1+，不依赖 Python 或全局 Node。自动从 PATH、7-Zip 注册表安装位置、Program Files 和本地工具缓存查找 7-Zip。
 
-未找到 7-Zip 时，会询问是否自动下载，默认 **N**。选 **Y** 后，从 [7-Zip 官方下载页](https://www.7-zip.org/download.html) 获取官方 GitHub Release 的 `7zr.exe` 和 Extra 工具包，用前者解压出支持 ZIP 的 `7za.exe`，缓存到 `tools\7zip-portable\7za.exe`。无需系统安装或管理员权限，下次复用缓存。拒绝或下载失败则退出。仅下载工具时需要网络。
+未找到 7-Zip 时，会询问是否自动下载，默认 **N**。选 **Y** 后，从 [7-Zip 官方下载页](https://www.7-zip.org/download.html) 获取官方 GitHub Release 的 `7zr.exe` 和 Extra 工具包，用前者解压出支持 ZIP 的 `7za.exe`，缓存到 `portable-tools\tools\7zip-portable\7za.exe`。无需系统安装或管理员权限，下次复用缓存。拒绝或下载失败则退出。仅下载工具时需要网络。
 
 - **Clean / 纯净版**（回车默认）：DSH、Node、pnpm 和启动维护脚本，不含用户插件。
-- **Plugins / 含插件包版**：额外包含各已安装 Profile 的插件代码、启用清单和通过检查的恢复锁文件。OpenAlex 安装完整时一并打包。仅有有效 npm 项目清单和锁文件时，包内仍可用 `npm ci` 恢复。
+- **Plugins / 含插件包版**：额外包含各已安装 Profile 的插件代码、启用清单和通过检查的恢复锁文件。需要恢复插件依赖时，可从选单 **7** 使用 Profile 锁文件。
+- **Manifest / 仅配置清单**：只生成部署用的 JSON，不包含便携工具或运行时，也不需要 7-Zip。
 
 ```powershell
 # 仅检查文件与大小，不生成文件
-.\package-portable.cmd -Variant Clean -DryRun
-.\package-portable.cmd -Variant Plugins -DryRun
+.\portable-tools\package-portable.cmd -Variant Clean -DryRun
+.\portable-tools\package-portable.cmd -Variant Plugins -DryRun
 
 # 指定输出文件或 7-Zip 路径（cmd 入口同样支持这些参数）
-.\package-portable.cmd -Variant Clean -OutputPath "D:\output\DSH-0.2.1-rc.4-clean.zip" -SevenZipPath "D:\Program Files\7-Zip\7z.exe"
+.\portable-tools\package-portable.cmd -Variant Clean -OutputPath "D:\output\DSH-0.2.1-rc.4-clean.zip" -SevenZipPath "D:\Program Files\7-Zip\7z.exe"
 
 # 无交互自动化，明确允许缺少 7-Zip 时下载（Never 则禁止下载）
-.\package-portable.cmd -Variant Plugins -NonInteractive -SevenZipDownload Allow
+.\portable-tools\package-portable.cmd -Variant Plugins -NonInteractive -SevenZipDownload Allow
 ```
 
 默认输出到 `dist`，版本号读取已安装的 `@deepseek-ai/dsh/package.json`，时间格式为 `yyyyMMdd-HHmmss`：
@@ -34,22 +35,23 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 自定义 `-OutputPath` 时，文件名也必须包含当前 DSH 版本，并以对应的 `-clean.zip` / `-plugins.zip` 结尾。不会覆盖已有文件。压缩后先做 7-Zip 完整性检查，再核对 ZIP 文件列表与允许列表完全一致；成功后才生成最终文件名。失败会返回非零退出码并清理本次临时文件。
 
-`-NonInteractive` 要求明确指定 `-Variant Clean` 或 `-Variant Plugins`。缺少 7-Zip 且未明确允许下载时，会失败退出。`-DryRun` 不写文件，也不会下载工具。
+`-NonInteractive` 要求明确指定 `-Variant Clean`、`-Variant Plugins` 或 `-Variant Manifest`。缺少 7-Zip 且未明确允许下载时，会失败退出。`-DryRun` 不写文件，也不会下载工具。
 
 ## 包含与排除
 
 使用允许列表，只收录：
 
-- `dsh.cmd`、`start.cmd`、启动辅助脚本、pnpm 修复脚本和 DSH 升级脚本。
-- 本打包脚本、本文档、`package.json` 和存在时的 `package-lock.json`。
+- 根目录的 `portable.cmd`、部署快捷方式和文件夹图标配置。
+- `portable-tools` 中的部署、打包、启动、诊断、修复和更新脚本，以及配套语言文件、图片、图标和文档。解压后可直接使用这些工具再次部署或打包，不必另下载工具发行包。
+- `package.json` 和存在时的 `package-lock.json`。
 - `node_modules`：已安装的 DSH、pnpm 和运行依赖。
 - `runtime\node`：随包 Node、npm、Corepack 及其依赖和许可证。
 
-两种版本都排除根目录 `config`、工作目录、`cache`、`logs`、`backup`、`scripts`、原始 Node ZIP 和未列入清单的工具，以及 `data` 下的凭据、账户、历史会话、附件、皮肤、存储和个人设置。纯净版不读取 `data` 或 OpenAlex 项目。
+两种版本都排除根目录 `config`、工作目录、`cache`、`logs`、`backup`、`scripts`、原始 Node ZIP 和未列入清单的工具，以及 `data` 下的凭据、账户、历史会话、附件、皮肤、存储和个人设置。纯净版排除用户数据。
 
 含插件包版收录 `data\profiles\<profile>\node_modules` 的已安装代码，并生成 Profile 的依赖清单、`dsh.profile.bundles` 启用列表和通用 hoisted 工作区配置。与依赖清单匹配、通过公开来源和可移植性检查的 pnpm 锁文件会一并生成。若锁文件缺失、与清单不符，或依赖来自本地路径或私有源，打包时会提示该 Profile 缺少锁定恢复文件。旧 `.modules.yaml`、pnpm 工作区状态、原有 Profile 配置、`.plugin-manager` 和构建授权均排除在外。
 
-含插件包版在 `tools\openalex` 下只收录通过检查的 npm 项目清单、锁文件和完整的已安装依赖树。可选的密钥包可另外带上 `config\openalex.key`。插件设置、MCP 连接配置及其他工具由目标环境配置。
+独立 MCP 服务在 DSH 的「连接器」中配置和检查连接。旧版手动配置的本地 MCP 可以继续使用原有文件，或按所用服务的说明重新连接。
 
 运行依赖内部额外过滤 `.env` / `.env.*`、`.credentials` / `.credentials.*`、`credentials` 及其 JSON/YAML/TOML/INI/CONF/TXT 文件、`.npmrc` / `npmrc`、`.netrc`、SSH/AWS/Azure/GPG 配置目录、私钥/证书容器常见扩展名、版本控制目录、`.cache`、日志和临时文件。不按 `credentials.js` 这类库文件名删除依赖。遇到符号链接或 junction 会中止，避免跟随链接带入外部文件；当前支持独立安装的依赖树，不支持直接打包带链接的 pnpm 布局。
 
@@ -63,20 +65,34 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 - `data/.credentials.yaml` 和 `data/.env`，供 DSH 读取模型和工具凭据。
 - 根目录 `.env`，供从 Portable 根目录启动时读取。
-- `config/openalex.key` 和 `config/npmrc`，供 OpenAlex 和 Portable npm 使用。
+- `config/npmrc`，供 Portable npm 使用。
 
 **密钥 ZIP 未加密。** 控制台只显示文件名，不显示文件内容。请私下保存和传输这份 ZIP，公开分发时只使用主包。OAuth 会话、机器绑定的登录状态、个人插件存储及自定义密钥文件需另行配置。
 
 ## 部署与解压使用
 
-在目标机运行 `portable.cmd`，选 **4** 后选择部署方式。**1** 从主 ZIP 解包，**2** 从公网下载并安装指定 DSH 版本，**3** 按 JSON 清单部署。三个模式均支持可选的密钥 ZIP，目标目录必须尚不存在。也可以把主 ZIP 和密钥 ZIP 依次解压到同一个新目录。解压完成后运行新目录中的 `portable.cmd` 选 **1** 启动 Web，或运行 `dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
+在目标机解压工具发行 ZIP，双击 `DSH Portable Setup.lnk` 即进入部署菜单。已有安装可运行根目录的 `portable.cmd` 并选择 **4**。**1** 从主 ZIP 解包，**2** 从公网下载并安装指定 DSH 版本，**3** 按 JSON 清单部署。三个模式均支持可选的密钥 ZIP，目标目录必须尚不存在。也可以把主 ZIP 和密钥 ZIP 依次解压到同一个新目录。部署完成后从目标目录运行 `portable.cmd`，选 **1** 启动 Web，或调用 `portable-tools\dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
 
-首次部署时，从修订包的 `root` 启动选单即可使用在线部署。脚本从 Node.js 下载并校验 Windows ZIP，再从公共 npm 注册表安装指定 DSH 版本。默认选择匹配系统架构的 Windows Node LTS，也可传入 `-NodeVersion` 固定稳定版。
+在线部署会从 Node.js 下载并校验 Windows ZIP，再从公共 npm 注册表安装指定 DSH 版本。默认选择匹配系统架构的 Windows Node LTS，也可传入 `-NodeVersion` 固定稳定版。
 
-在原设备上选 **3 → 3** 导出 JSON 清单，再在新设备选 **4 → 3** 导入。清单记录 DSH 和 Node 版本、Profile 的直接依赖版本或公开 GitHub 提交及插件启用列表。部署时重新解析间接依赖。清单不携带会话、用户补丁、插件设置或密钥。遇到本地、私有或无法固定版本的依赖时，导出会提示对应的包。请仅使用信任来源的清单。
+在原设备上选 **3 → 3** 导出 JSON 清单，再在新设备的首次部署菜单选 **3** 导入。清单记录 DSH 和 Node 版本、Profile 的直接依赖版本或公开 GitHub 提交及插件启用列表。部署时重新解析间接依赖。清单不携带会话、用户补丁、插件设置或密钥。遇到本地、私有或无法固定版本的依赖时，导出会提示对应的包。请仅使用信任来源的清单。
 
 ```powershell
-.\package-portable.cmd -Variant Manifest -NonInteractive
-.\deploy-portable.ps1 -Version 0.2.2-rc.5 -Destination 'D:\DSH Portable' -NonInteractive
-.\deploy-portable.ps1 -ManifestPath '.\DSH-deploy.json' -Destination 'D:\DSH Restored' -NonInteractive
+.\portable-tools\package-portable.cmd -Variant Manifest -NonInteractive
+.\portable-tools\deploy-portable.ps1 -Version 0.2.2-rc.5 -Destination 'D:\DSH Portable' -NonInteractive
+.\portable-tools\deploy-portable.ps1 -ManifestPath '.\DSH-deploy.json' -Destination 'D:\DSH Restored' -NonInteractive
+```
+
+## 配置诊断与恢复
+
+在选单选 **6**，或从安装根目录运行 `portable-tools\diagnose-config.cmd`。启动前、升级前和升级后会使用当前安装的 DSH 解析器检查用户级与 Web Profile 级补丁，并检查 Web Profile 清单与 pnpm 工作区配置。补丁 YAML 支持带 BOM 和不带 BOM 的 UTF-8、CRLF 和 LF。DSH 的 Profile JSON 清单要求 UTF-8 无 BOM。
+
+诊断菜单选 **2** 可将两个现有补丁按原始字节分别备份到 `backup/profile-integrity/`。升级脚本也会在应用变更前创建该备份。补丁备份可能含私有配置，请在本地保管。如果存在 `data\.cordis.patch.yml`，工具也会检查它并以 `user-dot` 单独备份和恢复。便携版 Web 启动器会把它作为 `--patch` 传给 DSH，在默认用户级和 Profile 级补丁之后加载。
+
+选 **3** 可从验证通过的备份恢复其中一层，工具会先保存恢复前的原始字节，也支持旧升级目录中的补丁备份。没有可用备份时，可按报告的行列手动修正一份副本，用 UTF-8 保存后作为恢复来源。疑似乱码会提示核对。无效 UTF-8 或解析失败会阻止启动或升级。
+
+```powershell
+.\portable-tools\diagnose-config.cmd -Action Check -NonInteractive
+.\portable-tools\diagnose-config.cmd -Action List -Scope web -NonInteractive
+.\portable-tools\diagnose-config.cmd -Action Restore -Scope web -BackupPath 'D:\备份\cordis.patch.yml' -NonInteractive
 ```

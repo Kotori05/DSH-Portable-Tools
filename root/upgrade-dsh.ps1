@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$Root,
     [string]$Version,
@@ -39,7 +39,7 @@ function Get-PackageManifest {
     param([string]$File)
     if (!(Test-Path -LiteralPath $File)) { return $null }
     try {
-        return (Get-Content -LiteralPath $File -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+        return ((Read-PortableUtf8 $File).Text | ConvertFrom-Json -ErrorAction Stop)
     } catch {
         return $null
     }
@@ -169,7 +169,7 @@ function Invoke-NodeHelper {
         [string]$InputFile
     )
 
-    $Output = & $NodeExe $HelperFile $SemverPath $Mode $InputFile
+    $Output = & $NodeExe $HelperFile $SemverPath $Mode $InputFile (Join-Path $PSScriptRoot 'portable-utf8.cjs')
     $Code = $LASTEXITCODE
 
     if ($Code -ne 0) {
@@ -240,13 +240,14 @@ function Test-ManualPatchReference {
 
     $Files = @(
         (Join-Path $Root 'data\profiles\web\cordis.patch.yml'),
-        (Join-Path $Root 'data\cordis.patch.yml')
+        (Join-Path $Root 'data\cordis.patch.yml'),
+        (Join-Path $Root 'data\.cordis.patch.yml')
     )
 
     foreach ($File in $Files) {
         if (!(Test-Path -LiteralPath $File)) { continue }
 
-        $Content = Get-Content -LiteralPath $File -Raw
+        $Content = (Read-PortableUtf8 $File).Text
         if ($Content -and $Content.Contains($PackageName)) {
             return $true
         }
@@ -319,13 +320,20 @@ function Add-MinimumReleaseAgeExclusions {
         throw (Get-PortableText 'upgrade-dsh.7' 'pnpm-workspace.yaml not found: {0}' @(($WorkspaceFile)))
     }
 
-    $Content = [System.IO.File]::ReadAllText($WorkspaceFile)
+    $Original = Read-PortableUtf8 $WorkspaceFile
+    $Content = $Original.Text
     $NewLine = "`r`n"
     if ($Content.Contains("`n") -and !$Content.Contains("`r`n")) {
         $NewLine = "`n"
     }
 
-    $Lines = @($Content -split "\r?\n")
+    $Rows = [regex]::Matches($Content, '[^\r\n]*(?:\r\n|\n|\r|$)')
+    $Lines = @($Rows | Where-Object Length -gt 0 | ForEach-Object { $_.Value.TrimEnd("`r", "`n") })
+    $LineEndings = @($Rows | Where-Object Length -gt 0 | ForEach-Object {
+        $Ending = [regex]::Match($_.Value, '(?:\r\n|\n|\r)\z')
+        $Ending.Value
+    })
+    $FinalNewLine = if ($LineEndings.Count) { $LineEndings[-1] } else { '' }
     $KeyIndex = -1
     $InlineValue = ''
 
@@ -390,20 +398,21 @@ function Add-MinimumReleaseAgeExclusions {
         return @()
     }
 
-    $OutputLines = New-Object 'System.Collections.Generic.List[string]'
+    $Updated = [Text.StringBuilder]::new()
     for ($i = 0; $i -lt $BlockEnd; $i++) {
-        $OutputLines.Add([string]$Lines[$i])
+        $Ending = if ($i -lt $LineEndings.Count -and $LineEndings[$i]) { $LineEndings[$i] } else { $NewLine }
+        [void]$Updated.Append($Lines[$i]).Append($Ending)
     }
-    foreach ($Spec in $ToAdd) {
+    for ($i = 0; $i -lt $ToAdd.Count; $i++) {
         # JSON double-quoted strings are valid YAML scalars and safely preserve package specs.
-        $Quoted = ConvertTo-Json -InputObject $Spec -Compress
-        $OutputLines.Add("  - $Quoted")
+        $Quoted = ConvertTo-Json -InputObject $ToAdd[$i] -Compress
+        $Ending = if ($i -eq $ToAdd.Count - 1 -and $BlockEnd -eq $Lines.Count) { $FinalNewLine } else { $NewLine }
+        [void]$Updated.Append("  - $Quoted").Append($Ending)
     }
     for ($i = $BlockEnd; $i -lt $Lines.Count; $i++) {
-        $OutputLines.Add([string]$Lines[$i])
+        [void]$Updated.Append($Lines[$i]).Append($LineEndings[$i])
     }
-
-    Write-Utf8NoBom -Path $WorkspaceFile -Content (($OutputLines.ToArray() -join $NewLine) + $NewLine)
+    Write-PortableUtf8Replacement $Node $WorkspaceFile $Updated.ToString() $Original.Bom
     return $ToAdd.ToArray()
 }
 
@@ -517,7 +526,7 @@ function Invoke-PluginInstall {
 function Initialize-UpgradeProfile([switch]$CheckOnly, [string]$CompatibilityPlan) {
     $Message = if ($CheckOnly) { (Get-PortableText 'upgrade.inspect-recovery' 'Checking Web Profile recovery requirements...') } else { (Get-PortableText 'upgrade.execute-recovery' 'Recovering the Web Profile with the selected compatible versions...') }
     Write-Host (Get-PortableText 'upgrade-dsh.19' '[PNPM] {0}' @(($Message)))
-    $RepairScript = Join-Path $Root 'repair-pnpm-store.ps1'
+    $RepairScript = Join-Path $PSScriptRoot 'repair-pnpm-store.ps1'
     $PreviousPath = $env:PATH
     try {
         # Run in this PowerShell process so Read-Host uses the updater's console.
@@ -537,7 +546,7 @@ try {
         throw (Get-PortableText 'upgrade-dsh.20' '-PluginsOnly uses the installed core and cannot be combined with -SkipPlugins, -Version, -NodeVersion, -NodeZip or -ReinstallCore.')
     }
     if ($RebuildWithoutLock -and $SkipPlugins) { throw (Get-PortableText 'upgrade-dsh.21' '-RebuildWithoutLock requires enabling Profile plugin updates.') }
-    if (!$Root) { $Root = $PSScriptRoot }
+    if (!$Root) { $Root = Get-PortableInstallRoot $PSScriptRoot }
     $Root = [System.IO.Path]::GetFullPath($Root)
 
     if (!(Test-Path -LiteralPath $Root -PathType Container)) {
@@ -559,6 +568,7 @@ try {
     }
 
     . (Join-Path $PSScriptRoot 'portable-environment.ps1')
+    . (Join-Path $PSScriptRoot 'portable-integrity.ps1')
     . (Join-Path $PSScriptRoot 'portable-node-upgrade.ps1')
     . (Join-Path $PSScriptRoot 'portable-upgrade-network.ps1')
     if ($NodeZip) {
@@ -569,6 +579,7 @@ try {
     Set-PortableEnvironment $Root
     Push-Location -LiteralPath $Root
     $RootLocationPushed = $true
+    Assert-PortableIntegrity $Root
     $HasProfile = Test-Path -LiteralPath $ProfilePackage -PathType Leaf
     if (!$HasProfile -and $PluginsOnly) { throw (Get-PortableText 'upgrade-dsh.25' 'The Web Profile package.json is missing.') }
 
@@ -678,7 +689,8 @@ const fs = require("fs");
 const semver = require(process.argv[2]);
 const mode = process.argv[3];
 const inputPath = process.argv[4];
-const input = JSON.parse(fs.readFileSync(inputPath, "utf8").replace(/^\uFEFF/, ""));
+const { readJson } = require(process.argv[5]);
+const input = readJson(inputPath);
 
 function isCompatible(manifest, targetVersion) {
   if (!manifest || !semver.valid(targetVersion)) return false;
@@ -802,7 +814,7 @@ if (mode === "sort-versions") {
   process.stdout.write(JSON.stringify(results));
 } else if (mode === "disable-bundles") {
   const file = input.profileFile;
-  const pkg = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  const pkg = readJson(file);
   if (!pkg.dsh || !pkg.dsh.profile || !Array.isArray(pkg.dsh.profile.bundles)) {
     throw new Error("Profile manifest has no dsh.profile.bundles array.");
   }
@@ -1279,6 +1291,8 @@ if (mode === "sort-versions") {
 
     Write-Host ''
     Write-Host (Get-PortableText 'upgrade-dsh.123' '[4/6] Creating upgrade backup...')
+    Assert-PortableIntegrity $Root
+    Backup-PortableIntegrity $Root
     $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     Assert-UpgradePathLocal (Join-Path $Root 'backup')
     $Backup = Join-Path $Root ('backup\upgrade-' + $Stamp + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -1520,6 +1534,7 @@ if (mode === "sort-versions") {
 
     Write-Host ''
     Write-Host (Get-PortableText 'upgrade-dsh.154' '[6/6] Final verification...')
+    Assert-PortableIntegrity $Root
     $FinalVersion = Get-PackageVersion (Join-Path $Root 'node_modules\@deepseek-ai\dsh\package.json')
     Write-Host (Get-PortableText 'upgrade-dsh.155' 'DSH version: {0}' @(($FinalVersion)))
 

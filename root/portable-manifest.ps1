@@ -50,7 +50,7 @@ function Read-PortableDeploymentManifest([string]$Path) {
     if ($File.PSIsContainer -or $File.Length -gt 1MB) {
         throw (Get-PortableText 'manifest.file' 'Select a deployment JSON file no larger than 1 MiB.')
     }
-    $Manifest = Get-Content -LiteralPath $File.FullName -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $Manifest = (Read-PortableUtf8 $File.FullName).Text | ConvertFrom-Json -ErrorAction Stop
     Assert-PortableDeploymentManifest $Manifest
     return $Manifest
 }

@@ -2,27 +2,43 @@
 
 [简体中文](README-packaging.md)
 
-Run `portable.cmd` and choose **3**, or run `package-portable.cmd`. Clean packages contain the runtime and tools. Plugin packages also include installed Profile plugins, sanitized manifests, and compatible portable lockfiles when available. Both variants include the deployed `DSH Portable.exe` launcher.
+Run `portable.cmd` and choose **3**, or run `portable-tools\package-portable.cmd` from the installation root. Clean packages contain the runtime and tools. Plugin packages also include installed Profile plugins, sanitized manifests, and compatible portable lockfiles when available. Both ZIP variants include the full deployment and packaging tools, the root `portable.cmd` launcher, the setup shortcut, icons, and locales. Manifest-only mode exports a single JSON file without any tools or runtime, and does not require 7-Zip.
 
 ```powershell
-.\package-portable.cmd -Variant Clean -DryRun
-.\package-portable.cmd -Variant Plugins -NonInteractive -SevenZipDownload Allow
+.\portable-tools\package-portable.cmd -Variant Clean -DryRun
+.\portable-tools\package-portable.cmd -Variant Plugins -NonInteractive -SevenZipDownload Allow
 ```
 
 The tools use Windows PowerShell 5.1 and search for an installed or cached 7-Zip. Interactive packaging offers to download the official standalone tool when needed. `-SevenZipPath` can select a local copy. Output defaults to `dist`. A custom `-OutputPath` must include the current DSH version and end in `-clean.zip` or `-plugins.zip` as appropriate. Existing ZIPs are preserved.
 
+Choose **7** to repair Web Profile dependencies using a matching pnpm lockfile. Configure and check external MCP services in DSH Connectors. Existing local MCP files can continue to be used independently.
+
 ## Credential ZIP
 
-To preserve credential configuration, type `y` at the credential prompt, review the file list, and type `INCLUDE`. This creates a separate unencrypted `.credentials.zip`. Supported files, when present, are `.env`, `data/.env`, `data/.credentials.yaml`, `config/openalex.key`, and `config/npmrc`. The ZIP preserves the original relative paths and content. Keep it private. Personal plugin settings, OAuth sessions, and machine-bound logins are outside this bundle.
+To preserve credential configuration, type `y` at the credential prompt, review the file list, and type `INCLUDE`. This creates a separate unencrypted `.credentials.zip`. Supported files, when present, are `.env`, `data/.env`, `data/.credentials.yaml`, and `config/npmrc`. The ZIP preserves the original relative paths and content. Keep it private. Personal plugin settings, OAuth sessions, and machine-bound logins are outside this bundle.
 
 ## Deployment
 
-Open `DSH Portable Setup.exe` or `portable.cmd` and choose **4**. Then choose a Portable ZIP, an exact DSH version to download, or a JSON deployment manifest. With any mode, you can supply a separate credential ZIP. Choose a new directory under an existing parent. After deployment, open `DSH Portable.exe` in the new directory. For manual ZIP deployment, extract both ZIPs to the same new directory.
+Extract the tools release ZIP and open `DSH Portable Setup.lnk` to enter the deployment menu. In an installed copy, run the root `portable.cmd` and choose **4**. Select a Portable ZIP, an exact DSH version to download, or a JSON deployment manifest. With any mode, you can supply a separate credential ZIP. Choose a new directory under an existing parent. After deployment, open `portable.cmd` in the new directory. For manual ZIP deployment, extract both ZIPs to the same new directory.
 
 The online installer uses a checksum-verified Windows Node ZIP from Node.js and exact DSH from the public npm registry. With an exact DSH version alone, it selects a Windows Node LTS release. Use `-NodeVersion` to pin a different stable release. An incompatible Node/DSH combination stops deployment before publishing the destination directory.
 
 Choose **3 → 3** from a deployed installation to export a JSON manifest. It records DSH, Node, direct Profile dependency versions or public GitHub commits, and the bundle selection. The new machine resolves transitive dependencies again. Sessions, user patches, plugin settings and secrets are outside the manifest. A local, private or otherwise unpinnable dependency stops export so you can review the Profile. Only import manifests you trust, since the packages they name can be loaded when DSH starts.
 
 ```powershell
-.\deploy-portable.ps1 -PackagePath 'D:\packages\portable-plugins.zip' -CredentialPath 'D:\packages\portable-plugins.credentials.zip' -Destination 'D:\DSH Portable' -NonInteractive
+.\portable-tools\deploy-portable.ps1 -PackagePath 'D:\packages\portable-plugins.zip' -CredentialPath 'D:\packages\portable-plugins.credentials.zip' -Destination 'D:\DSH Portable' -NonInteractive
+```
+
+## Configuration diagnostics and recovery
+
+Choose **6** or run `portable-tools\diagnose-config.cmd` from the installation root. Startup and upgrades check the user and Web Profile patch layers with the installed DSH parser. They also check the Web Profile package manifest and pnpm workspace configuration. YAML patches accept UTF-8 with or without a BOM and CRLF or LF. The DSH Profile JSON manifest requires UTF-8 without a BOM.
+
+Option **2** saves a byte-for-byte copy of each existing patch under `backup/profile-integrity/`. The updater records this snapshot before applying changes. Patch backups may contain private configuration and should be kept with the local installation. If `data\.cordis.patch.yml` exists, the tools also validate it and back it up separately under the `user-dot` scope. The Portable Web launcher loads it as a `--patch` overlay after the standard user and Profile patches.
+
+Option **3** restores one layer from a verified backup and saves the previous bytes if a patch already exists. The tool also recognizes older upgrade backups. If you have no valid backup, use the reported location to correct a copy in an editor, save it as UTF-8, then supply that copy to the restore command. Suspected encoding damage is advisory. Invalid UTF-8 or a DSH parse failure blocks startup or upgrade.
+
+```powershell
+.\portable-tools\diagnose-config.cmd -Action Check -NonInteractive
+.\portable-tools\diagnose-config.cmd -Action List -Scope web -NonInteractive
+.\portable-tools\diagnose-config.cmd -Action Restore -Scope web -BackupPath 'D:\backup\cordis.patch.yml' -NonInteractive
 ```

@@ -105,7 +105,7 @@ function Resolve-PortableCorePlan([string]$Root, [string]$NodeExe, [string]$Semv
         $FileArch = @{ x64 = 'x64'; arm64 = 'arm64'; ia32 = 'x86' }[$PlanInput.arch]
         $ExpectedName = "node-$VersionTag-win-$FileArch.zip"
         if ($Archive.PSIsContainer -or $Archive.Name -cne $ExpectedName) { throw (Get-PortableText 'portable-node-upgrade.11' 'Expected the official ZIP filename {0}.' @(($ExpectedName))) }
-        $Checksums = [IO.File]::ReadAllText((Join-Path $Archive.DirectoryName 'SHASUMS256.txt'))
+        $Checksums = (Read-PortableUtf8 (Join-Path $Archive.DirectoryName 'SHASUMS256.txt')).Text
         Assert-NodeZipChecksum $Archive.FullName $Checksums
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $Zip = [IO.Compression.ZipFile]::OpenRead($Archive.FullName)
@@ -149,7 +149,7 @@ function Prepare-PortableNode([string]$PlanDir, $Candidate, [string]$LocalZip) {
     $ArchiveName = "$ArchiveRoot.zip"
     $ArchivePath = Join-Path $PlanDir $ArchiveName
     if ($LocalZip) {
-        $Checksums = [IO.File]::ReadAllText((Join-Path ([IO.Path]::GetDirectoryName($LocalZip)) 'SHASUMS256.txt'))
+        $Checksums = (Read-PortableUtf8 (Join-Path ([IO.Path]::GetDirectoryName($LocalZip)) 'SHASUMS256.txt')).Text
         Copy-Item -LiteralPath $LocalZip -Destination $ArchivePath
     } else {
         $Checksums = Invoke-NodeReleaseRequest "$VersionTag/SHASUMS256.txt"

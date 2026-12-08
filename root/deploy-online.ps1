@@ -35,7 +35,7 @@ function Write-OnlineFile([string]$Path, [string]$Content) {
 }
 
 function Get-OnlineJson([string]$Path) {
-    return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)))
+    return (ConvertFrom-Json -InputObject ((Read-PortableUtf8 $Path).Text))
 }
 
 function New-OnlineDirectory([string]$Path) {
@@ -49,35 +49,11 @@ function Assert-OnlineLocal($Item) {
 }
 
 function Copy-OnlineTemplates([string]$TargetRoot) {
-    # Mirror the distributable tooling allowlist. Source profile state, caches,
-    # package metadata, credentials and arbitrary source trees are never copied.
-    $Files = @(
-        'dsh.cmd', 'start.cmd', 'start-portable.ps1', 'repair-pnpm-store.ps1',
-        'portable-environment.ps1', 'portable-locks.cjs', 'portable-openalex.cjs', 'portable-pnpm-repair.cjs',
-        'upgrade-dsh.cmd', 'upgrade-dsh.ps1', 'portable-node-upgrade.ps1', 'portable-node-plan.cjs',
-        'portable-upgrade-network.ps1', 'portable-git-install.ps1', 'portable-git-download.cjs',
-        'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
-        'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1',
-        'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs',
-        'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',
-        'locales\zh-CN-online.json',
-        'assets\project.png', 'assets\project.ico', 'assets\DSH Portable.exe',
-        'tools\openalex\package.json', 'tools\openalex\package-lock.json'
-    )
-    foreach ($Directory in 'assets', 'locales', 'tools', 'tools\openalex', 'docs', 'data', 'config') {
+    foreach ($Directory in 'docs', 'data', 'config') {
         New-OnlineDirectory (Join-Path $TargetRoot $Directory)
-        $SourceDirectory = Join-Path $PSScriptRoot $Directory
-        if (Test-Path -LiteralPath $SourceDirectory) { Assert-OnlineLocal (Get-Item -LiteralPath $SourceDirectory -Force) }
     }
-    foreach ($Relative in $Files) {
-        $Source = Join-Path $PSScriptRoot $Relative
-        # Clean ZIP deployments do not necessarily ship the optional OpenAlex templates.
-        if ($Relative.StartsWith('tools\openalex\') -and !(Test-Path -LiteralPath $Source -PathType Leaf)) { continue }
-        $Item = Get-Item -LiteralPath $Source -Force
-        Assert-OnlineLocal $Item
-        [IO.File]::Copy($Item.FullName, (Join-Path $TargetRoot $Relative), $false)
-    }
-    [IO.File]::Copy((Join-Path $TargetRoot 'assets\DSH Portable.exe'), (Join-Path $TargetRoot 'DSH Portable.exe'), $false)
+    Install-PortableToolFiles $PSScriptRoot $TargetRoot
+    Write-PortableMenuCommand $TargetRoot
 }
 
 function Invoke-OnlineNodeDownload([string]$Relative, [string]$Scratch, [switch]$ReadText) {
@@ -99,7 +75,7 @@ function Invoke-OnlineNodeDownload([string]$Relative, [string]$Scratch, [switch]
             if ($ProxyMode -eq 'Direct') { $CurlArgs += @('--noproxy', '*') }
             & $Curl @CurlArgs --output $OutFile ('https://nodejs.org/dist/' + $Relative)
             if ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($OutFile)) {
-                if ($ReadText) { return [IO.File]::ReadAllText($OutFile) }
+                if ($ReadText) { return (Read-PortableUtf8 $OutFile).Text }
                 return $OutFile
             }
             if ([IO.File]::Exists($OutFile)) { [IO.File]::Delete($OutFile) }
@@ -229,9 +205,9 @@ function Install-OnlineCore([string]$TargetRoot, [string]$Scratch, [string]$Node
     # object parser cannot represent it, so use the newly verified Node runtime.
     $LockCheck = Join-Path $Scratch 'verify-core-lock.cjs'
     Write-OnlineFile $LockCheck @'
-const fs = require('node:fs');
-const [lockPath] = process.argv.slice(2);
-const { packages } = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+const path = require('node:path');
+const [lockPath, root] = process.argv.slice(2);
+const { packages } = require(path.join(root, 'portable-tools', 'portable-utf8.cjs')).readJson(lockPath);
 const publicTarball = /^https:\/\/registry\.npmjs\.org\/(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+\/-\/[a-z0-9_.+-]+\.tgz$/i;
 for (const [key, pkg] of Object.entries(packages)) {
   if (!key) continue;
@@ -241,7 +217,7 @@ for (const [key, pkg] of Object.entries(packages)) {
   }
 }
 '@
-    & $NodeExe $LockCheck (Join-Path $TargetRoot 'package-lock.json')
+    & $NodeExe $LockCheck (Join-Path $TargetRoot 'package-lock.json') $TargetRoot
     if ($LASTEXITCODE -ne 0) { throw (Get-OnlineText 'lockSource' 'Core dependencies could not be verified against the public npm registry.') }
     Invoke-OnlineCommand $NodeExe $TargetRoot 'npm ci' (@($NpmCli, 'ci') + $Flags)
     $NativeCheck = Join-Path $Scratch 'verify-native.cjs'
@@ -249,7 +225,8 @@ for (const [key, pkg] of Object.entries(packages)) {
 const fs = require('node:fs');
 const path = require('node:path');
 const root = process.argv[2];
-const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+const { readJson } = require(path.join(root, 'portable-tools', 'portable-utf8.cjs'));
+const lock = readJson(path.join(root, 'package-lock.json'));
 for (const key of Object.keys(lock.packages)) {
   const name = key.replace(/^.*node_modules\//, '');
   if (name !== 'koffi' && name !== 'node-pty') continue;
@@ -279,7 +256,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const [root, dir, version, destination] = process.argv.slice(2);
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const { readJson: read, readUtf8 } = require(path.join(root, 'portable-tools', 'portable-utf8.cjs'));
 const anchor = path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
 const fromDsh = createRequire(anchor);
 const stagedPath = file => {
@@ -318,7 +295,7 @@ const stagedPath = file => {
   const metadata = path.join(dir, 'node_modules', '.modules.yaml');
   if (fs.existsSync(metadata)) {
     const yaml = fromDsh('js-yaml');
-    const modules = yaml.load(fs.readFileSync(metadata, 'utf8'));
+    const modules = yaml.load(readUtf8(metadata));
     const key = 'storeDir';
     if (typeof modules[key] === 'string' && path.isAbsolute(modules[key])) {
       const relative = path.relative(root, modules[key]);
@@ -435,7 +412,7 @@ try {
     if ($CredentialPath) { Add-OnlineCredentials $TargetRoot $CredentialPath }
     Assert-OnlineLocal (Get-Item -LiteralPath $TargetRoot -Force)
     [IO.Directory]::Move($TargetRoot, $Output)
-    Write-Host (Get-OnlineText 'deployed' 'Deployed DSH {0} to {1}. Open DSH Portable.exe there to launch it.' @($Version, $Output))
+    Write-Host (Get-OnlineText 'deployed' 'Deployed DSH {0} to {1}. run portable.cmd there to open the tools menu.' @($Version, $Output))
 } catch {
     Write-Warning (Get-OnlineText 'failed' 'Online deployment failed: {0}' @($_.Exception.Message))
     $ExitCode = 1

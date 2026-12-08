@@ -64,7 +64,7 @@ function plan(lock, input, semver) {
 
 try {
   const [semverPath, lockPath, inputPath] = process.argv.slice(2);
-  const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  const { readJson: read } = require('./portable-utf8.cjs');
   const result = plan(read(lockPath), read(inputPath), require(semverPath));
   process.stdout.write(JSON.stringify(result).replace(/[^\x00-\x7f]/g, char =>
     `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`));

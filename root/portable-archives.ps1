@@ -1,7 +1,9 @@
-﻿
+
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 # Archive paths are relative to the Portable root and use forward slashes.
-$PortableCredentialFiles = @('.env', 'data/.env', 'data/.credentials.yaml', 'config/openalex.key', 'config/npmrc')
+$PortableCredentialFiles = @('.env', 'data/.env', 'data/.credentials.yaml', 'config/npmrc')
+# Accept the legacy credential entry only when reading old archives.
+$AcceptedCredentialFiles = $PortableCredentialFiles + 'config/openalex.key'
 
 function Get-PortableCredentialSources([string]$Root) {
     foreach ($Relative in $PortableCredentialFiles) {
@@ -54,8 +56,8 @@ function Get-PortableZipEntries($Archive, [switch]$Credentials) {
             if ($Credentials -and $Name -notin 'data', 'config') { throw (Get-PortableText 'portable-archives.8' 'Unexpected directory in credential ZIP: {0}' @(($Name))) }
             continue
         }
-        if ($Credentials -and $Name -notin $PortableCredentialFiles) { throw (Get-PortableText 'portable-archives.9' 'Unexpected file in credential ZIP: {0}' @(($Name))) }
-        if (!$Credentials -and $Name -in $PortableCredentialFiles) { throw (Get-PortableText 'portable-archives.10' 'Credential file found in the main ZIP: {0}' @(($Name))) }
+        if ($Credentials -and $Name -notin $AcceptedCredentialFiles) { throw (Get-PortableText 'portable-archives.9' 'Unexpected file in credential ZIP: {0}' @(($Name))) }
+        if (!$Credentials -and $Name -in $AcceptedCredentialFiles) { throw (Get-PortableText 'portable-archives.10' 'Credential file found in the main ZIP: {0}' @(($Name))) }
         [pscustomobject]@{ Name = $Name; Entry = $Entry }
     }
 }

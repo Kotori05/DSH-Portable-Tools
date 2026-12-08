@@ -20,7 +20,7 @@
   "nodeVersion": "请指定准确的 Node.js 稳定版本（X.Y.Z）。",
   "destination": "请选择已存在目录下的新部署目录，并使用 Windows 绝对路径。",
   "stage": "无法创建新的临时部署目录。",
-  "deployed": "已将 DSH {0} 部署到 {1}。在该目录打开 DSH Portable.exe 即可启动。",
+  "deployed": "已将 DSH {0} 部署到 {1}。在该目录运行 portable.cmd 即可打开工具菜单。",
   "failed": "在线部署失败：{0}",
   "unsafeCleanup": "临时部署目录的路径异常。",
   "cleanup": "无法清理临时部署目录：{0}"

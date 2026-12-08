@@ -15,7 +15,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$Root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+$Root = [IO.Path]::GetFullPath((Get-PortableInstallRoot $PSScriptRoot)).TrimEnd('\')
 $ListFile = $null
 $TemporaryZip = $null
 $TemporaryCredentials = $null
@@ -51,8 +51,8 @@ function Remove-PackTemporaryDirectory([string]$Path, [string]$Parent, [string]$
 function Download-PortableSevenZip {
     # Official download page -> official GitHub release. Extract the standalone
     # Extra tools with 7zr; 7zr itself cannot create ZIP files.
-    $CacheParent = Join-Path $Root 'tools\7zip-portable'
-    foreach ($Directory in @((Join-Path $Root 'tools'), $CacheParent)) {
+    $CacheParent = Join-Path $PSScriptRoot 'tools\7zip-portable'
+    foreach ($Directory in @($PSScriptRoot, (Join-Path $PSScriptRoot 'tools'), $CacheParent)) {
         if (Test-Path -LiteralPath $Directory) { Assert-Unlinked $Directory }
     }
     [IO.Directory]::CreateDirectory($CacheParent) | Out-Null
@@ -100,7 +100,8 @@ function Find-SevenZip {
         if ($Command) { return $Command.Source }
     }
     $Candidates = [Collections.Generic.List[string]]::new()
-    $Candidates.Add((Join-Path $Root 'tools\7zip-portable\7za.exe'))
+    $Candidates.Add((Join-Path $PSScriptRoot 'tools\7zip-portable\7za.exe'))
+    if ($PSScriptRoot -ine $Root) { $Candidates.Add((Join-Path $Root 'tools\7zip-portable\7za.exe')) }
     foreach ($Key in @('HKLM:\SOFTWARE\7-Zip', 'HKCU:\SOFTWARE\7-Zip', 'HKLM:\SOFTWARE\WOW6432Node\7-Zip')) {
         $Registry = Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue
         if ($Registry) {
@@ -141,7 +142,7 @@ function Get-PluginPayload {
         if (!(Test-Path -LiteralPath $ManifestFile -PathType Leaf) -or !(Test-Path -LiteralPath $Modules -PathType Container)) { continue }
         Assert-Unlinked $ManifestFile
         Assert-Unlinked $Modules
-        $Manifest = Get-Content -LiteralPath $ManifestFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $Manifest = (Read-PortableUtf8 $ManifestFile).Text | ConvertFrom-Json
         if (!$Manifest.PSObject.Properties['dsh'] -or !$Manifest.dsh.PSObject.Properties['profile'] -or
             !$Manifest.dsh.profile.PSObject.Properties['bundles']) { throw (Get-PortableText 'package-portable.14' 'Profile has no bundle list: {0}' @(($($Profile.Name)))) }
         $SafeManifest = [ordered]@{ name = 'dsh-profile-' + $Profile.Name; private = $true }
@@ -188,37 +189,6 @@ function Get-PluginPayload {
     return @{ Trees = $Trees; Metadata = $Metadata; Profiles = $ProfileNames }
 }
 
-function Add-OpenAlexPayload($Metadata) {
-    $Relative = 'tools\openalex'
-    $Directory = Join-Path $Root $Relative
-    if (!(Test-Path -LiteralPath $Directory -PathType Container)) { return }
-    Assert-Unlinked (Join-Path $Root 'tools')
-    Assert-Unlinked $Directory
-    foreach ($Name in @('package.json', 'package-lock.json')) {
-        $Manifest = Join-Path $Directory $Name
-        if (!(Test-Path -LiteralPath $Manifest -PathType Leaf)) {
-            Write-Warning (Get-PortableText 'package-portable.22' '[OpenAlex] Project manifests are incomplete. OpenAlex is omitted from the package.')
-            return
-        }
-        Assert-Unlinked $Manifest
-    }
-    $OpenAlex = & $Node $LockHelper export-openalex $Directory
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning (Get-PortableText 'package-portable.23' '[OpenAlex] Could not produce a portable npm lockfile. OpenAlex is omitted from the package.')
-        return
-    }
-    $OpenAlex = ConvertFrom-Json -InputObject ($OpenAlex -join "`n")
-    $Metadata[($Relative + '\package.json')] = $OpenAlex.manifest
-    $Metadata[($Relative + '\package-lock.json')] = $OpenAlex.lock
-    & $Node (Join-Path $Root 'portable-openalex.cjs') --check-install | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning (Get-PortableText 'package-portable.24' '[OpenAlex] Including recovery manifests only. The installed dependencies are incomplete.')
-        return
-    }
-    Write-Host (Get-PortableText 'package-portable.25' '[OpenAlex] Including the installed dependencies and locked recovery manifests.')
-    return ($Relative + '\node_modules')
-}
-
 function Test-ExcludedName([string]$Name) {
     # These rules apply only inside the explicitly included runtime trees.
     # Do not exclude libraries such as credentials.js, cache/ or logs/ by name.
@@ -240,7 +210,7 @@ try {
         $Variant = @('Clean', 'Plugins', 'Manifest')[[int]$Choice - 1]
     }
     if ($Variant -eq 'Manifest') {
-        . (Join-Path $Root 'portable-manifest.ps1')
+        . (Join-Path $PSScriptRoot 'portable-manifest.ps1')
         $Node = Join-Path $Root 'runtime\node\node.exe'
         if (!(Test-Path -LiteralPath $Node -PathType Leaf)) {
             throw (Get-PortableText 'manifest.no-node' 'Export the manifest from a deployed Portable installation.')
@@ -248,7 +218,7 @@ try {
         $Encoding = [Console]::OutputEncoding
         try {
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-            $Json = & $Node (Join-Path $Root 'export-portable-manifest.cjs') $Root
+            $Json = & $Node (Join-Path $PSScriptRoot 'export-portable-manifest.cjs') $Root
             if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'manifest.export-failed' 'Could not export the deployment manifest.') }
         } finally { [Console]::OutputEncoding = $Encoding }
         $Manifest = ($Json -join "`n") | ConvertFrom-Json
@@ -281,17 +251,12 @@ try {
     }
     $VariantTag = $Variant.ToLowerInvariant()
     # Walk only explicitly approved runtime trees and files.
-    $RequiredFiles = @(
-        'dsh.cmd', 'start.cmd', 'start-portable.ps1', 'repair-pnpm-store.ps1',
-        'portable-environment.ps1', 'portable-locks.cjs', 'portable-openalex.cjs', 'portable-pnpm-repair.cjs',
-        'upgrade-dsh.cmd', 'upgrade-dsh.ps1', 'portable-node-upgrade.ps1', 'portable-node-plan.cjs',
-        'portable-upgrade-network.ps1', 'portable-git-install.ps1', 'portable-git-download.cjs', 'package.json',
-        'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
-        'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1',
-        'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',
-        'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs', 'locales\zh-CN-online.json',
-        'assets\project.png', 'assets\project.ico', 'assets\DSH Portable.exe'
-    )
+    $ToolFiles = @(Get-PortableToolFiles)
+    $ToolArchiveFiles = @($ToolFiles | ForEach-Object { 'portable-tools\' + $_ })
+    $RequiredFiles = @('package.json')
+    foreach ($Relative in $ToolFiles) {
+        Assert-Unlinked (Join-Path $PSScriptRoot $Relative)
+    }
     $RequiredRuntime = @(
         'runtime\node\node.exe', 'runtime\node\npm.cmd',
         'runtime\node\node_modules\npm\bin\npm-cli.js',
@@ -300,7 +265,7 @@ try {
         'node_modules\@deepseek-ai\dsh\lib\bin.js'
     )
     $Node = Join-Path $Root 'runtime\node\node.exe'
-    $LockHelper = Join-Path $Root 'portable-locks.cjs'
+    $LockHelper = Join-Path $PSScriptRoot 'portable-locks.cjs'
     foreach ($Ancestor in @($Root, (Join-Path $Root 'runtime'))) {
         if ((Get-Item -LiteralPath $Ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw (Get-PortableText 'package-portable.31' 'Linked runtime ancestors are unsupported: {0}' @(($Ancestor)))
@@ -311,7 +276,7 @@ try {
             throw (Get-PortableText 'package-portable.32' 'Required portable file is missing: {0}' @(($Relative)))
         }
     }
-    $Version = (Get-Content -LiteralPath (Join-Path $Root 'node_modules\@deepseek-ai\dsh\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+    $Version = ((Read-PortableUtf8 (Join-Path $Root 'node_modules\@deepseek-ai\dsh\package.json')).Text | ConvertFrom-Json).version
     if ($Version -notmatch '^[0-9A-Za-z.+-]+$') { throw (Get-PortableText 'package-portable.33' 'Invalid DSH version for output filename.') }
     if (!$OutputPath) {
         $OutputPath = Join-Path $Root ("dist\DeepSeekHarness-portable-$Version-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$VariantTag.zip")
@@ -351,8 +316,6 @@ try {
         $Trees += @($Plugins.Trees)
         $Generated = $Plugins.Metadata
         $PluginProfiles = @($Plugins.Profiles)
-        $OpenAlexTree = Add-OpenAlexPayload $Generated
-        if ($OpenAlexTree) { $Trees += $OpenAlexTree }
     }
     foreach ($Tree in $Trees) {
         $TreePath = (Join-Path $Root $Tree) + '\'
@@ -410,10 +373,11 @@ try {
         $Files.Add($Relative)
         $TotalBytes += [Text.Encoding]::UTF8.GetByteCount($Generated[$Relative])
     }
-    $LauncherName = 'DSH Portable.exe'
-    $Launcher = Get-Item -LiteralPath (Join-Path $Root ('assets\' + $LauncherName))
-    $Files.Add($LauncherName)
-    $TotalBytes += $Launcher.Length
+    $ExtraToolFiles = @('portable.cmd', 'portable-tools\.dsh-portable-managed', 'DSH Portable Setup.lnk', 'desktop.ini',
+        'portable-tools\assets\project.ico', 'portable-tools\assets\setup.ico') + $ToolArchiveFiles
+    foreach ($Relative in $ExtraToolFiles) { if (!$Files.Contains($Relative)) { $Files.Add($Relative) } }
+    $TotalBytes += [Text.Encoding]::ASCII.GetByteCount((Get-PortableMenuCommand))
+    foreach ($Relative in $ToolFiles) { $TotalBytes += (Get-Item -LiteralPath (Join-Path $PSScriptRoot $Relative)).Length }
     Write-Host (Get-PortableText 'package-portable.52' '7-Zip   : {0}' @(($SevenZip)))
     Write-Host (Get-PortableText 'package-portable.53' 'Variant : {0}' @(($VariantTag)))
     Write-Host (Get-PortableText 'package-portable.54' 'Output  : {0}' @(($OutputPath)))
@@ -431,7 +395,7 @@ try {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($OutputPath)) | Out-Null
     $TemporaryZip = Join-Path ([IO.Path]::GetDirectoryName($OutputPath)) ('.portable-' + [Guid]::NewGuid().ToString('N') + '.zip')
     $ListFile = Join-Path ([IO.Path]::GetTempPath()) ('dsh-pack-' + [Guid]::NewGuid().ToString('N') + '.txt')
-    $SourceFiles = @($Files | Where-Object { $_ -ne $LauncherName -and !$Generated.Contains($_) } | Sort-Object)
+    $SourceFiles = @($Files | Where-Object { $_ -notin $ExtraToolFiles -and !$Generated.Contains($_) } | Sort-Object)
     [IO.File]::WriteAllLines($ListFile, [string[]]$SourceFiles, [Text.UTF8Encoding]::new($false))
     Push-Location -LiteralPath $Root
     try {
@@ -439,23 +403,25 @@ try {
         & $SevenZip a -tzip -mx=5 -mcu=on -mmt=on -scsUTF-8 -spd -r- -y -bso1 -bsp0 $TemporaryZip "@$ListFile"
         if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'package-portable.63' '7-Zip compression failed (exit {0}).' @(($LASTEXITCODE))) }
     } finally { Pop-Location }
-    if ($Launcher) {
-        $MetadataRoot = Join-Path ([IO.Path]::GetTempPath()) ('dsh-pack-metadata-' + [Guid]::NewGuid().ToString('N'))
-        [void][IO.Directory]::CreateDirectory($MetadataRoot)
-        Copy-Item -LiteralPath $Launcher.FullName -Destination (Join-Path $MetadataRoot $LauncherName)
-        foreach ($Relative in $Generated.Keys) {
-            $Target = Join-Path $MetadataRoot $Relative
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target)) | Out-Null
-            [IO.File]::WriteAllText($Target, $Generated[$Relative], [Text.UTF8Encoding]::new($false))
-        }
-        $MetadataListFile = Join-Path $MetadataRoot 'files.txt'
-        [IO.File]::WriteAllLines($MetadataListFile, [string[]](@($Generated.Keys) + $LauncherName), [Text.UTF8Encoding]::new($false))
-        Push-Location -LiteralPath $MetadataRoot
-        try {
-            & $SevenZip a -tzip -mx=5 -mcu=on -mmt=on -scsUTF-8 -spd -r- -y -bso1 -bsp0 $TemporaryZip "@$MetadataListFile"
-            if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'package-portable.64' 'Cannot add sanitized plugin manifests (exit {0}).' @(($LASTEXITCODE))) }
-        } finally { Pop-Location }
+    $MetadataRoot = Join-Path ([IO.Path]::GetTempPath()) ('dsh-pack-metadata-' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($MetadataRoot)
+    Install-PortableToolFiles $PSScriptRoot $MetadataRoot
+    Write-PortableMenuCommand $MetadataRoot
+    . (Join-Path $PSScriptRoot 'portable-presentation.ps1')
+    Write-PortablePresentation $MetadataRoot
+    (Get-Item -LiteralPath $MetadataRoot -Force).Attributes = [IO.FileAttributes]::Directory
+    foreach ($Relative in $Generated.Keys) {
+        $Target = Join-Path $MetadataRoot $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target))
+        [IO.File]::WriteAllText($Target, $Generated[$Relative], [Text.UTF8Encoding]::new($false))
     }
+    $MetadataListFile = Join-Path $MetadataRoot 'files.txt'
+    [IO.File]::WriteAllLines($MetadataListFile, [string[]](@($Generated.Keys) + $ExtraToolFiles), [Text.UTF8Encoding]::new($false))
+    Push-Location -LiteralPath $MetadataRoot
+    try {
+        & $SevenZip a -tzip -mx=5 -mcu=on -mmt=on -scsUTF-8 -spd -r- -y -bso1 -bsp0 $TemporaryZip "@$MetadataListFile"
+        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'package-portable.64' 'Cannot add sanitized plugin manifests (exit {0}).' @(($LASTEXITCODE))) }
+    } finally { Pop-Location }
     & $SevenZip t -bso1 -bsp0 $TemporaryZip
     if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'package-portable.65' '7-Zip integrity check failed (exit {0}).' @(($LASTEXITCODE))) }
 

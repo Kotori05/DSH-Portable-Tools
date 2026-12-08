@@ -15,7 +15,7 @@ param(
 
 
 $ErrorActionPreference = 'Stop'
-if (!$Root) { $Root = $PSScriptRoot }
+if (!$Root) { $Root = Get-PortableInstallRoot $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'portable-environment.ps1')
 $Root = [IO.Path]::GetFullPath($Root)
 Set-PortableEnvironment $Root
@@ -23,8 +23,8 @@ Set-PortableEnvironment $Root
 $Profile = Join-Path $Root 'data\profiles\web'
 $Node = Join-Path $Root 'runtime\node\node.exe'
 $Pnpm = Join-Path $Root 'node_modules\.bin\pnpm.cmd'
-$Helper = Join-Path $Root 'portable-locks.cjs'
-$Recovery = Join-Path $Root 'portable-pnpm-repair.cjs'
+$Helper = Join-Path $PSScriptRoot 'portable-locks.cjs'
+$Recovery = Join-Path $PSScriptRoot 'portable-pnpm-repair.cjs'
 
 function Read-ProfileState {
     $Json = & $Node $Helper inspect $Profile

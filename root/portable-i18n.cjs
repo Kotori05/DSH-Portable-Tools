@@ -2,10 +2,12 @@ const language = process.env.DSH_PORTABLE_LANG?.toLowerCase();
 let messages;
 if (language === 'zh' || language === 'zh-cn') {
   try {
-    messages = require('./locales/zh-CN-node.json');
+    const path = require('node:path');
+    const { readJson } = require('./portable-utf8.cjs');
+    messages = readJson(path.join(__dirname, 'locales', 'zh-CN-node.json'));
   } catch (error) {
     // Keep the helpers usable if a copied catalog is missing or malformed.
-    if (error.code !== 'MODULE_NOT_FOUND' && !(error instanceof SyntaxError)) throw error;
+    if (error.code !== 'ENOENT' && error.code !== 'INVALID_UTF8' && !(error instanceof SyntaxError)) throw error;
   }
 }
 
