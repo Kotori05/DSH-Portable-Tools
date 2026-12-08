@@ -9,7 +9,7 @@ Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的
 ## 首次部署
 
 1. 从 [GitHub Releases](../../releases/latest) 下载 **`DSH-Portable-Tools.zip`**，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `DSH Portable Setup.lnk`。也可直接运行里面的 `portable-tools\portable.cmd`。
-2. 在部署菜单选择来源，再输入新安装目录的路径。安装目录须位于已存在的上级目录下，且尚未创建。例如，工具解压在 `D:\Downloads\DeepSeekHarness` 时，可安装到 `D:\Apps\DeepSeekHarness`，前提是 `D:\Apps` 已存在。
+2. 在部署菜单选择来源。把清单 JSON 和可选的 `.credentials.zip` 放在解压后的 `DeepSeekHarness` 根目录，即可按编号选择。也可输入 `B` 打开 Windows 文件选择窗口，或直接输入路径。密钥 ZIP 可按回车跳过。
 
    | 选项 | 部署来源 |
    |---|---|
@@ -17,7 +17,8 @@ Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的
    | 2 | 指定 DSH 版本，例如 `0.2.2-rc.5`。脚本在线下载 Node 和 DSH |
    | 3 | 部署清单 JSON。脚本按清单中的版本在线安装 |
 
-3. 部署完成后，在新安装目录双击 `portable.cmd`，按 **1** 启动 DSH Web。快捷方式首次运行时会自动应用解压目录里的自定义图标。
+3. 到「选择部署目录」时，按回车即可装到解压得到的 `DeepSeekHarness` 文件夹。也可输入 `B` 选择空目录，或手动填写一个新目录。已有运行时或用户数据的安装目录不能用作部署目标。
+4. 部署完成后，在安装目录双击 `portable.cmd`，按 **1** 启动 DSH Web。快捷方式首次运行会应用自定义图标，CMD 退出前会暂停，方便查看结果。
 
 ## 更新已有安装中的工具
 

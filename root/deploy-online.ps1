@@ -373,19 +373,10 @@ try {
     if ($NodeVersion -and $NodeVersion -cnotmatch ('^' + $StableVersionPattern + '\z')) {
         throw (Get-OnlineText 'nodeVersion' 'Specify an exact stable Node.js version (X.Y.Z).')
     }
-    # Reject drive-relative paths, device paths, ADS and Windows-normalized aliases.
-    if ($Destination -notmatch '^(?:[A-Z]:[\\/]|\\\\[^\\/.?][^\\/]*\\[^\\/]+\\)' -or
-        $Destination.Substring(2) -match '[:*?"<>|\x00-\x1f]|[ .](?:[\\/]|$)') {
-        throw (Get-OnlineText 'destination' 'Choose a new absolute Windows destination under an existing directory.')
-    }
-    $Output = [IO.Path]::GetFullPath($Destination).TrimEnd('\', '/')
-    $Parent = [IO.Path]::GetDirectoryName($Output)
-    $Leaf = [IO.Path]::GetFileName($Output)
-    if (!$Parent -or !(Test-Path -LiteralPath $Parent -PathType Container) -or (Test-Path -LiteralPath $Output) -or
-        $Leaf -match '^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])\s*(?:\.|$)') {
-        throw (Get-OnlineText 'destination' 'Choose a new absolute Windows destination under an existing directory.')
-    }
-    for ($Ancestor = Get-Item -LiteralPath $Parent -Force; $Ancestor; $Ancestor = $Ancestor.Parent) { Assert-OnlineLocal $Ancestor }
+    . (Join-Path $PSScriptRoot 'portable-deployment.ps1')
+    $Target = Get-PortableDeploymentTarget $Destination
+    $Output = $Target.Path
+    $Parent = $Target.Parent
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
@@ -411,8 +402,8 @@ try {
     }
     if ($CredentialPath) { Add-OnlineCredentials $TargetRoot $CredentialPath }
     Assert-OnlineLocal (Get-Item -LiteralPath $TargetRoot -Force)
-    [IO.Directory]::Move($TargetRoot, $Output)
-    Write-Host (Get-OnlineText 'deployed' 'Deployed DSH {0} to {1}. run portable.cmd there to open the tools menu.' @($Version, $Output))
+    Publish-PortableDeployment $TargetRoot $Target
+    Write-Host (Get-OnlineText 'deployed' 'Deployed DSH {0} to {1}. Run portable.cmd there to open the tools menu.' @($Version, $Output))
 } catch {
     Write-Warning (Get-OnlineText 'failed' 'Online deployment failed: {0}' @($_.Exception.Message))
     $ExitCode = 1

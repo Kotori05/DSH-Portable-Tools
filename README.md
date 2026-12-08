@@ -9,7 +9,7 @@ Windows tools for deploying, starting, updating, and packaging a portable DeepSe
 ## First deployment
 
 1. Download **`DSH-Portable-Tools.zip`** from [GitHub Releases](../../releases/latest) and extract the entire archive. Open the extracted `DeepSeekHarness` folder and double-click `DSH Portable Setup.lnk`. You can also run `portable-tools\portable.cmd` directly.
-2. Choose a deployment source, then enter the path for the new installation. Choose a new folder under an existing parent. For example, if the tools are in `D:\Downloads\DeepSeekHarness`, you can deploy to `D:\Apps\DeepSeekHarness` if `D:\Apps` already exists.
+2. Choose a deployment source. Put the manifest JSON and optional `.credentials.zip` in the extracted `DeepSeekHarness` folder to select them by number. Type `B` to open the Windows file picker, or enter a path directly. Press Enter to skip the credential ZIP.
 
    | Option | Deployment source |
    |---|---|
@@ -17,7 +17,8 @@ Windows tools for deploying, starting, updating, and packaging a portable DeepSe
    | 2 | An exact DSH version such as `0.2.2-rc.5`. The tools download Node and DSH |
    | 3 | A deployment manifest JSON. The tools install the versions recorded there |
 
-3. In the new installation folder, open `portable.cmd` and choose **1** to start DSH Web. On first use, the setup shortcut applies its custom icon from the extracted folder.
+3. At the destination prompt, press Enter to install in the extracted `DeepSeekHarness` folder. You can also type `B` to pick an empty folder or enter a new path. Deployment preserves existing installations and user data.
+4. In the installation folder, open `portable.cmd` and choose **1** to start DSH Web. The shortcut applies its custom icon on first use, and CMD pauses before exit so you can read the result.
 
 ## Update the tools on an existing installation
 

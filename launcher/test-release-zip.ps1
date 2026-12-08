@@ -54,8 +54,13 @@ try {
     Push-Location -LiteralPath $Run
     try {
         $env:DSH_PORTABLE_NO_SPLASH = '1'
-        $Output = '0' | & $Target 2>&1 | Out-String
-        if ($LASTEXITCODE -or $Output -notmatch 'Deploy a Portable ZIP') { throw "The CMD did not enter its deployment menu: $Output" }
+        $PausePrompt = ('x' | & $env:ComSpec /d /c pause | Out-String).Trim()
+        $Output = @('0', 'x') | & $Target 2>&1 | Out-String
+        if ($LASTEXITCODE -or $Output -notmatch 'Deploy a Portable ZIP' -or !$Output.Contains($PausePrompt)) {
+            throw "The CMD did not enter its deployment menu and pause before exit: $Output"
+        }
+        $Failure = @('9', 'x') | & $Target 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 1 -or !$Failure.Contains($PausePrompt)) { throw "The CMD failed to pause and preserve its error code: $Failure" }
         $TargetAfterRepair = [DshPortableRelease.Shortcut]::ResolveTarget($Shortcut)
         if ($TargetAfterRepair -ine (Join-Path $MovedRoot 'portable-tools\portable.cmd')) { throw "Icon repair made the relocated target invalid: $TargetAfterRepair" }
         $Shell = New-Object -ComObject WScript.Shell

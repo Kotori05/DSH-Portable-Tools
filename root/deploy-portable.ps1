@@ -1,4 +1,4 @@
-# Deploy a Portable ZIP to a new directory. No installed Node or 7-Zip is needed.
+# Deploy a Portable ZIP, an exact DSH version, or a manifest. No preinstalled Node is needed.
 [CmdletBinding()]
 param(
     [string]$PackagePath,
@@ -10,10 +10,11 @@ param(
     [switch]$NonInteractive,
     [switch]$InstallCurrentTools
 )
-. (Join-Path $PSScriptRoot 'portable-i18n.ps1')
-
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'portable-i18n.ps1')
+. (Join-Path $PSScriptRoot 'portable-deployment.ps1')
+. (Join-Path $PSScriptRoot 'portable-deploy-prompt.ps1')
+$ToolRoot = Get-PortableInstallRoot $PSScriptRoot
 $MainZip = $null
 $CredentialZip = $null
 $Stage = $null
@@ -22,7 +23,7 @@ try {
     if ($PackagePath -and ($Version -or $ManifestPath -or $NodeVersion)) {
         throw (Get-PortableText 'deploy.exclusive' 'Specify a main ZIP, an online version, or a deployment manifest.')
     }
-    if ($NonInteractive -and !$PackagePath -and !(($Version -or $ManifestPath) -and $Destination)) {
+    if ($NonInteractive -and (!$Destination -or !($PackagePath -or $Version -or $ManifestPath))) {
         throw (Get-PortableText 'deploy.noninteractive' 'Noninteractive deployment requires -Destination and a source selected with -PackagePath, -Version or -ManifestPath.')
     }
     if (!$PackagePath -and !$Version -and !$ManifestPath -and !$NonInteractive) {
@@ -38,22 +39,23 @@ try {
                 if (!$Version) { return }
             }
             '3' {
-                $ManifestPath = ([string](Read-Host (Get-PortableText 'deploy.manifest-input' 'Path to the deployment JSON manifest'))).Trim().Trim('"')
+                $ManifestPath = Read-PortableDeploymentFile 'Manifest' $ToolRoot
                 if (!$ManifestPath) { return }
             }
             '0' { return }
             default { throw (Get-PortableText 'deploy.bad-choice' 'Choose one of the listed deployment modes.') }
         }
     }
+    if (!$PackagePath -and !$Version -and !$ManifestPath) {
+        $PackagePath = Read-PortableDeploymentFile 'Package' $ToolRoot
+        if (!$PackagePath) { return }
+    }
+    if (!$CredentialPath -and !$NonInteractive) { $CredentialPath = Read-PortableDeploymentFile 'Credentials' $ToolRoot }
+    if (!$Destination -and !$NonInteractive) { $Destination = Read-PortableDeploymentTarget $ToolRoot }
+    if (!$Destination) { return }
+    $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
     if ($Version -or $ManifestPath) {
-        if (!$CredentialPath -and !$NonInteractive) {
-            $CredentialPath = ([string](Read-Host (Get-PortableText 'deploy.credentials' 'Path to the credentials ZIP (Enter to skip)'))).Trim().Trim('"')
-        }
-        if (!$Destination -and !$NonInteractive) {
-            $Destination = ([string](Read-Host (Get-PortableText 'deploy.destination' 'Path to the new deployment directory'))).Trim().Trim('"')
-        }
-        if (!$Destination) { return }
-        $DeployParameters = @{ Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination) }
+        $DeployParameters = @{ Destination = $Destination }
         if ($Version) { $DeployParameters.Version = $Version }
         if ($ManifestPath) { $DeployParameters.ManifestPath = $ManifestPath }
         if ($NodeVersion) { $DeployParameters.NodeVersion = $NodeVersion }
@@ -65,20 +67,9 @@ try {
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    if ($NonInteractive -and (!$PackagePath -or !$Destination)) { throw (Get-PortableText 'deploy-portable.1' 'Specify -PackagePath and -Destination for noninteractive deployment.') }
-    if (!$PackagePath) { $PackagePath = ([string](Read-Host (Get-PortableText 'deploy-portable.2' 'Path to the Clean or Plugins ZIP'))).Trim().Trim('"') }
-    if (!$PackagePath) { return }
-    if (!$CredentialPath -and !$NonInteractive) {
-        $CredentialPath = ([string](Read-Host (Get-PortableText 'deploy-portable.3' 'Path to the matching credentials ZIP (Enter to skip)'))).Trim().Trim('"')
-    }
-    if (!$Destination) { $Destination = ([string](Read-Host (Get-PortableText 'deploy-portable.4' 'Path to the new deployment directory'))).Trim().Trim('"') }
-    if (!$Destination) { return }
-
-    $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination).TrimEnd('\', '/')
-    $Parent = [IO.Path]::GetDirectoryName($Output)
-    if (!$Parent -or !(Test-Path -LiteralPath $Parent -PathType Container) -or (Test-Path -LiteralPath $Output)) {
-        throw (Get-PortableText 'deploy-portable.5' 'Choose a new destination directory under an existing parent.')
-    }
+    $DeployTarget = Get-PortableDeploymentTarget $Destination
+    $Output = $DeployTarget.Path
+    $Parent = $DeployTarget.Parent
     $MainZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $PackagePath).ProviderPath)
     $MainEntries = @(Get-PortableZipEntries $MainZip)
     $Names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -129,8 +120,8 @@ try {
         Install-PortableToolFiles $PSScriptRoot $Stage -BackupFlatTools:($LegacyTools -or $Names.Contains('DSH Portable.exe'))
     }
     Write-PortableMenuCommand $Stage
-    [IO.Directory]::Move($Stage, $Output)
-    $Stage = $null
+    Publish-PortableDeployment $Stage $DeployTarget
+    if (!$DeployTarget.Exists) { $Stage = $null }
     Write-Host (Get-PortableText 'deploy-portable.15' 'Deployed: {0}' @(($Output)))
     $EntryPoint = 'portable.cmd'
     Write-Host (Get-PortableText 'deploy-portable.16' 'Open {0} in the deployment directory to use DSH.' @(($EntryPoint)))

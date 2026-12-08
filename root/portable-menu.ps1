@@ -56,7 +56,7 @@ try {
     $NodePath = Join-Path $Root 'runtime\node\node.exe'
     if (!(Test-Path -LiteralPath $PackagePath -PathType Leaf) -or !(Test-Path -LiteralPath $NodePath -PathType Leaf)) {
         Write-Host (Get-PortableText 'portable-menu.welcome' 'DeepSeek Harness Portable Tools') -ForegroundColor Cyan
-        & $PowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'deploy-portable.ps1')
+        & $PowerShell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'deploy-portable.ps1')
         exit $LASTEXITCODE
     }
     while ($true) {
@@ -86,7 +86,7 @@ DeepSeek Harness Portable')
         if (!$Arguments) { Write-Warning (Get-PortableText 'portable-menu.9' 'Choose an option from the menu.'); continue }
         $Command = @($Arguments)
         $Command[0] = Join-Path $PSScriptRoot $Command[0]
-        & $PowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File @Command
+        & $PowerShell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File @Command
         if ($LASTEXITCODE -ne 0) { Write-Warning (Get-PortableText 'portable-menu.10' 'Operation exited with code {0}.' @(($LASTEXITCODE))) }
     }
 } finally { Pop-Location }
