@@ -121,6 +121,7 @@ try {
             Write-Progress -Activity (Get-PortableText 'deploy-portable.13' 'Deploying DSH Portable') -Status (Get-PortableText 'deploy-portable.14' '{0} / {1} files' @(($Count), ($($Names.Count)))) -PercentComplete ([int](100 * $Count / $Names.Count))
         }
     }
+    Assert-PortableCredentialSettings $Stage $CredentialEntries
     if ($InstallCurrentTools -or !$CurrentLayout) {
         Install-PortableToolFiles $PSScriptRoot $Stage -BackupFlatTools:($LegacyTools -or $Names.Contains('DSH Portable.exe'))
     }

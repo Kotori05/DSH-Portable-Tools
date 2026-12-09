@@ -51,7 +51,17 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 含插件包版收录 `data\profiles\<profile>\node_modules` 的已安装代码，并生成 Profile 的依赖清单、`dsh.profile.bundles` 启用列表和通用 hoisted 工作区配置。与依赖清单匹配、通过公开来源和可移植性检查的 pnpm 锁文件会一并生成。若锁文件缺失、与清单不符，或依赖来自本地路径或私有源，打包时会提示该 Profile 缺少锁定恢复文件。旧 `.modules.yaml`、pnpm 工作区状态、原有 Profile 配置、`.plugin-manager` 和构建授权均排除在外。
 
-独立 MCP 服务在 DSH 的「连接器」中配置和检查连接。旧版手动配置的本地 MCP 可以继续使用原有文件，或按所用服务的说明重新连接。
+Web Profile 的文件按用途迁移：
+
+| 文件 | 迁移处理 |
+|---|---|
+| `cordis.patch.yml` | 独立密钥包导出模型提供商、默认模型和受支持的 MCP 设置 |
+| `cordis.yml` | DSH 启动时生成的空组合入口，由目标机重建 |
+| `package.json` | 含插件 ZIP 和 JSON 清单保存依赖与启用列表，在目标机重建 |
+| `pnpm-lock.yaml` | 含插件 ZIP 收录通过检查的锁文件。JSON 清单部署时重新解析间接依赖 |
+| `pnpm-workspace.yaml` | 生成目标机用的工作区配置。源机的脚本授权和发行时间例外需按目标机需求配置 |
+| `.plugin-manager` | 插件管理诊断日志和进程状态，留在源机 |
+| `node_modules` | 含插件 ZIP 携带已安装文件。JSON 清单部署在线安装 |
 
 运行依赖内部额外过滤 `.env` / `.env.*`、`.credentials` / `.credentials.*`、`credentials` 及其 JSON/YAML/TOML/INI/CONF/TXT 文件、`.npmrc` / `npmrc`、`.netrc`、SSH/AWS/Azure/GPG 配置目录、私钥/证书容器常见扩展名、版本控制目录、`.cache`、日志和临时文件。不按 `credentials.js` 这类库文件名删除依赖。遇到符号链接或 junction 会中止，避免跟随链接带入外部文件；当前支持独立安装的依赖树，不支持直接打包带链接的 pnpm 布局。
 
@@ -61,13 +71,14 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 选择纯净版或含插件包版后，密钥提示默认选 **N**。输入 **`y`** 后会列出将要归档的相对路径和输出位置，输入 **`INCLUDE`** 才会生成同名的 `.credentials.zip`。两次确认都在打包前完成。拒绝第二次确认会继续生成主包。非交互和 `-DryRun` 跳过这一选项。
 
-密钥包仅收录以下已存在的文件，保留目录结构和原始内容：
+只需要迁移设置时，选择主菜单 **3 → 4** 单独导出 `.credentials.zip`，无需 7-Zip。清单部署时同时选择清单 JSON 和这个 ZIP。
 
-- `data/.credentials.yaml` 和 `data/.env`，供 DSH 读取模型和工具凭据。
-- 根目录 `.env`，供从 Portable 根目录启动时读取。
-- `config/npmrc`，供 Portable npm 使用。
+- `data/.credentials.yaml`、`data/.env`、根目录 `.env` 和 `config/npmrc` 保留原始内容。
+- DSH 用户层和各 Profile 的补丁导出内置模型提供商及默认模型设置。模型的 API 地址、协议、模型列表、密钥引用和默认推理强度随对应 Profile 一起恢复。
+- MCP 设置包括 `mcp-manager` 和补丁顶层 `insert` 中直接声明的 `@deepseek-ai/dsh-mcp-client`。支持普通 YAML 数据。`!!js`、YAML 别名、嵌套插入及其他插件条目需另行迁移。stdio 服务的命令、路径和本机程序需在目标机可用。
+- 「MCP 连接器」市场插件的已配置连接使用「已安装 → 配置备份」导出脱敏 JSON，在目标机重新导入并填写占位符。OAuth 项需重新授权。
 
-**密钥 ZIP 未加密。** 控制台只显示文件名，不显示文件内容。请私下保存和传输这份 ZIP，公开分发时只使用主包。OAuth 会话、机器绑定的登录状态、个人插件存储及自定义密钥文件需另行配置。
+**密钥 ZIP 未加密。** 确认画面只显示归档路径。请私下保存和传输这份 ZIP，公开分发时只使用主包和清单。
 
 ## 部署与解压使用
 

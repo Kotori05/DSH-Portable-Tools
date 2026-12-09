@@ -3,7 +3,7 @@
 param(
     [string]$OutputPath,
     [string]$SevenZipPath,
-    [ValidateSet('Clean', 'Plugins', 'Manifest')]
+    [ValidateSet('Clean', 'Plugins', 'Manifest', 'Credentials')]
     [string]$Variant,
     [ValidateSet('Ask', 'Allow', 'Never')]
     [string]$SevenZipDownload = 'Ask',
@@ -198,6 +198,36 @@ function Test-ExcludedName([string]$Name) {
         $Name -match '(?i)\.(pem|key|pfx|p12|ppk|log|tmp)$')
 }
 
+function Select-PackCredentialSources([string]$CredentialOutput) {
+    $Answer = Read-PackChoice (Get-PortableText 'package-portable.37' 'Export credentials and model/MCP settings to a private ZIP? [y/N]') @('y', 'n', 'yes', 'no') 'n'
+    if ($Answer -notin 'y', 'yes') { return }
+    $Sources = @(Get-PortableCredentialSources $Root)
+    if (!$Sources.Count) {
+        Write-Host (Get-PortableText 'package-portable.38' 'No supported credential or settings files were found.')
+        return
+    }
+    Write-Warning (Get-PortableText 'package-portable.39' 'This ZIP is unencrypted and can contain secrets, API endpoints and MCP commands. Keep it private.')
+    $Sources | ForEach-Object { Write-Host "  $($_.Relative)" }
+    Write-Host (Get-PortableText 'package-portable.40' 'Credential ZIP: {0}' @($CredentialOutput))
+    if ((Read-Host (Get-PortableText 'package-portable.41' 'Type INCLUDE to confirm')) -cne 'INCLUDE') {
+        Write-Host (Get-PortableText 'package-portable.43' 'Credential ZIP skipped.')
+        return
+    }
+    if (Test-Path -LiteralPath $CredentialOutput) { throw (Get-PortableText 'package-portable.42' 'Refusing to overwrite existing output: {0}' @($CredentialOutput)) }
+    $Sources
+}
+
+function Write-VerifiedCredentialArchive([string]$Path, [object[]]$Sources) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-PortableCredentialZip $Path $Sources
+    $Archive = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $Actual = @(Get-PortableZipEntries $Archive -Credentials | ForEach-Object Name)
+        if (Compare-Object @($Sources | ForEach-Object Relative) $Actual) { throw (Get-PortableText 'package-portable.68' 'Credential ZIP entries do not match the confirmed file list.') }
+    } finally { $Archive.Dispose() }
+}
+
 try {
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
     if (!$Variant) {
@@ -207,8 +237,31 @@ try {
         Write-Host (Get-PortableText 'package-portable.28' '  1. Clean (no user plugins) [default]')
         Write-Host (Get-PortableText 'package-portable.29' '  2. Plugins (installed plugins, no personal settings)')
         Write-Host (Get-PortableText 'manifest.package-option' '  3. Deployment manifest only (JSON)')
-        $Choice = Read-PackChoice (Get-PortableText 'manifest.package-choice' 'Enter 1, 2, or 3') @('1', '2', '3') '1'
-        $Variant = @('Clean', 'Plugins', 'Manifest')[[int]$Choice - 1]
+        Write-Host (Get-PortableText 'archive.credentials-option' '  4. Credentials and model/MCP settings only (private ZIP)')
+        $Choice = Read-PackChoice (Get-PortableText 'manifest.package-choice' 'Enter 1, 2, 3, or 4') @('1', '2', '3', '4') '1'
+        $Variant = @('Clean', 'Plugins', 'Manifest', 'Credentials')[[int]$Choice - 1]
+    }
+    if ($Variant -eq 'Credentials') {
+        if (!$OutputPath) { $OutputPath = Join-Path $Root ("dist\DSH-$(Get-Date -Format 'yyyyMMdd-HHmmss').credentials.zip") }
+        $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+        if (!$OutputPath.EndsWith('.credentials.zip', [StringComparison]::OrdinalIgnoreCase)) {
+            throw (Get-PortableText 'archive.credentials-extension' 'Credential output filename must end in .credentials.zip.')
+        }
+        if ($DryRun) {
+            Write-Host (Get-PortableText 'archive.credentials-preview' 'Credential ZIP would be written to {0} after confirmation.' @($OutputPath))
+            exit 0
+        }
+        if ($NonInteractive) { throw (Get-PortableText 'archive.credentials-interactive' 'Credential export requires interactive confirmation.') }
+        $CredentialSources = @(Select-PackCredentialSources $OutputPath)
+        if (!$CredentialSources.Count) { exit 0 }
+        $OutputDirectory = [IO.Path]::GetDirectoryName($OutputPath)
+        [void][IO.Directory]::CreateDirectory($OutputDirectory)
+        $TemporaryCredentials = Join-Path $OutputDirectory ('.credentials-' + [Guid]::NewGuid().ToString('N') + '.zip')
+        Write-VerifiedCredentialArchive $TemporaryCredentials $CredentialSources
+        [IO.File]::Move($TemporaryCredentials, $OutputPath)
+        $TemporaryCredentials = $null
+        Write-Host (Get-PortableText 'package-portable.70' 'Created separate credential ZIP: {0}' @($OutputPath))
+        exit 0
     }
     if ($Variant -eq 'Manifest') {
         . (Join-Path $PSScriptRoot 'portable-manifest.ps1')
@@ -293,21 +346,7 @@ try {
     $CredentialSources = @()
     $CredentialOutput = [IO.Path]::ChangeExtension($OutputPath, '.credentials.zip')
     if (!$NonInteractive -and !$DryRun) {
-        $Answer = Read-PackChoice (Get-PortableText 'package-portable.37' 'Include a separate credential ZIP? [y/N]') @('y', 'n', 'yes', 'no') 'n'
-        if ($Answer -in 'y', 'yes') {
-            $Sources = @(Get-PortableCredentialSources $Root)
-            if (!$Sources.Count) {
-                Write-Host (Get-PortableText 'package-portable.38' 'No supported credential configuration files were found.')
-            } else {
-                Write-Warning (Get-PortableText 'package-portable.39' 'This separate ZIP is unencrypted and will contain the original secrets. Keep it private.')
-                $Sources | ForEach-Object { Write-Host "  $($_.Relative)" }
-                Write-Host (Get-PortableText 'package-portable.40' 'Credential ZIP: {0}' @(($CredentialOutput)))
-                if ((Read-Host (Get-PortableText 'package-portable.41' 'Type INCLUDE to confirm')) -ceq 'INCLUDE') {
-                    if (Test-Path -LiteralPath $CredentialOutput) { throw (Get-PortableText 'package-portable.42' 'Refusing to overwrite existing output: {0}' @(($CredentialOutput))) }
-                    $CredentialSources = $Sources
-                } else { Write-Host (Get-PortableText 'package-portable.43' 'Credential ZIP skipped.') }
-            }
-        }
+        $CredentialSources = @(Select-PackCredentialSources $CredentialOutput)
     }
     $Trees = @('node_modules', 'runtime\node')
     $Generated = [ordered]@{}
@@ -443,12 +482,7 @@ try {
     } finally { $Archive.Dispose() }
     if ($CredentialSources.Count) {
         $TemporaryCredentials = Join-Path ([IO.Path]::GetDirectoryName($OutputPath)) ('.credentials-' + [Guid]::NewGuid().ToString('N') + '.zip')
-        New-PortableCredentialZip $TemporaryCredentials $CredentialSources
-        $Archive = [IO.Compression.ZipFile]::OpenRead($TemporaryCredentials)
-        try {
-            $Actual = @(Get-PortableZipEntries $Archive -Credentials | ForEach-Object Name)
-            if (Compare-Object @($CredentialSources | ForEach-Object Relative) $Actual) { throw (Get-PortableText 'package-portable.68' 'Credential ZIP entries do not match the confirmed file list.') }
-        } finally { $Archive.Dispose() }
+        Write-VerifiedCredentialArchive $TemporaryCredentials $CredentialSources
     }
     # File.Move refuses to overwrite, including if another process got there first.
     [IO.File]::Move($TemporaryZip, $OutputPath)

@@ -1,9 +1,15 @@
+param(
+    [string]$NodePath = $env:DSH_NODE_EXECUTABLE,
+    [string]$DshInstallDir = $env:DSH_INSTALL_DIR
+)
 $ErrorActionPreference = 'Stop'
 $Source = Join-Path (Split-Path -Parent $PSScriptRoot) 'root'
 $Run = Join-Path $PSScriptRoot ('dist\deployment-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($Run)
 $OriginalLanguage = $env:DSH_PORTABLE_LANG
 $OriginalSplash = $env:DSH_PORTABLE_NO_SPLASH
+$OriginalTestNode = $env:PORTABLE_TEST_NODE
+$OriginalTestYaml = $env:PORTABLE_TEST_YAML
 $env:DSH_PORTABLE_LANG = 'en'
 $env:DSH_PORTABLE_NO_SPLASH = '1'
 . (Join-Path $Source 'portable-i18n.ps1')
@@ -49,7 +55,21 @@ try {
     $OnlineRoot = Join-Path $Run 'manifest setup'
     Install-PortableToolFiles $Source $OnlineRoot
     [IO.File]::Copy($Manifest, (Join-Path $OnlineRoot 'example.json'))
-    [IO.File]::Copy($Credentials, (Join-Path $OnlineRoot 'DSH-clean.credentials.zip'))
+    $OnlineCredentials = Join-Path $OnlineRoot 'DSH-clean.credentials.zip'
+    [IO.File]::Copy($Credentials, $OnlineCredentials)
+    $SettingsEntry = 'data/profiles/web/cordis.patch.yml'
+    if ($NodePath -and $DshInstallDir) {
+        $env:PORTABLE_TEST_NODE = (Resolve-Path -LiteralPath $NodePath).ProviderPath
+        $Yaml = & $env:PORTABLE_TEST_NODE -p 'require.resolve(`yaml/package.json`, { paths: [process.argv[1]] })' $DshInstallDir
+        if ($LASTEXITCODE) { throw 'Could not locate the YAML parser for the manifest restore test.' }
+        $env:PORTABLE_TEST_YAML = [IO.Path]::GetDirectoryName($Yaml)
+        $Settings = '[{"id":"llm-pi-ai","config":{"providers":{"custom":{"baseURL":"https://api.example.invalid/v1","apiKeyEnv":"DEMO_KEY","api":"openai-responses","models":[{"id":"demo"}]}}}},{"id":"mcp-manager","config":{"servers":{"custom":{"enabled":false,"transport":"streamable-http","url":"https://mcp.example.invalid/mcp"}}}},{"id":"agent-default-model","config":{"provider":"custom","model":"demo"}},{"insert":[{"name":"@deepseek-ai/dsh-mcp-client","id":"saved-stdio","config":{"transport":"stdio","serverName":"saved-stdio","command":"fixture-command","env":{"DEMO_TOKEN":"fixture-credential"}}}]}]'
+        $Archive = [IO.Compression.ZipFile]::Open($OnlineCredentials, 'Update')
+        try {
+            $Writer = [IO.StreamWriter]::new($Archive.CreateEntry($SettingsEntry).Open())
+            try { $Writer.Write($Settings) } finally { $Writer.Dispose() }
+        } finally { $Archive.Dispose() }
+    }
     $Online = Join-Path $OnlineRoot 'portable-tools\deploy-online.ps1'
     # Replace only network installation steps in this fixture. The real menu,
     # manifest validation, target checks, credential extraction, and commit still run.
@@ -58,9 +78,9 @@ try {
     if ($Errors) { throw ($Errors -join "`n") }
     $Text = $Ast.Extent.Text
     $Stubs = @{
-        'Install-OnlineNode' = 'function Install-OnlineNode($Root,$Scratch,$Version) { if ($PortableProxy.Mode -ne "Direct") { throw "Node download did not receive the selected proxy mode." }; $dir = Join-Path $Root "runtime\node"; [void][IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir "node.exe"), $Version); return $dir }'
+        'Install-OnlineNode' = 'function Install-OnlineNode($Root,$Scratch,$Version) { if ($PortableProxy.Mode -ne "Direct") { throw "Node download did not receive the selected proxy mode." }; $dir = Join-Path $Root "runtime\node"; [void][IO.Directory]::CreateDirectory($dir); if ($env:PORTABLE_TEST_NODE) { [IO.File]::Copy($env:PORTABLE_TEST_NODE, (Join-Path $dir "node.exe")) } else { [IO.File]::WriteAllText((Join-Path $dir "node.exe"), $Version) }; return $dir }'
         'Initialize-OnlinePackageEnvironment' = 'function Initialize-OnlinePackageEnvironment {}'
-        'Install-OnlineCore' = 'function Install-OnlineCore($Root,$Scratch,$NodeDir,$Version) { if ($env:NO_PROXY -ne "*" -or $env:HTTPS_PROXY) { throw "npm did not receive direct-network settings." }; [IO.File]::WriteAllText((Join-Path $Root "package.json"), $Version) }'
+        'Install-OnlineCore' = 'function Install-OnlineCore($Root,$Scratch,$NodeDir,$Version) { if ($env:NO_PROXY -ne "*" -or $env:HTTPS_PROXY) { throw "npm did not receive direct-network settings." }; [IO.File]::WriteAllText((Join-Path $Root "package.json"), (ConvertTo-Json -Compress -InputObject @{version=$Version})); if ($env:PORTABLE_TEST_YAML) { [void][IO.Directory]::CreateDirectory((Join-Path $Root "node_modules")); Copy-Item -LiteralPath $env:PORTABLE_TEST_YAML -Destination (Join-Path $Root "node_modules\yaml") -Recurse } }'
     }
     foreach ($Name in $Stubs.Keys) {
         $Definition = $Ast.Find({param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name}, $false)
@@ -70,8 +90,20 @@ try {
     [IO.File]::WriteAllText($Online, $Text)
     $output = @('3','n','1','1','','') | & (Join-Path $OnlineRoot 'portable-tools\portable.cmd') 2>&1 | Out-String
     Assert-Test ($LASTEXITCODE -eq 0 -and $output -match '1\. example\.json' -and $output -match 'Deployed DSH') $output
-    Assert-Test ([IO.File]::ReadAllText((Join-Path $OnlineRoot 'package.json')) -eq '0.2.2-rc.5') 'Default manifest deployment did not use the extracted directory.'
+    Assert-Test (([IO.File]::ReadAllText((Join-Path $OnlineRoot 'package.json')) | ConvertFrom-Json).version -eq '0.2.2-rc.5') 'Default manifest deployment did not use the extracted directory.'
     Assert-Test (Test-Path -LiteralPath (Join-Path $OnlineRoot '.env')) 'Manifest deployment did not restore the selected credential ZIP.'
+    if ($NodePath -and $DshInstallDir) {
+        Assert-Test ([IO.File]::ReadAllText((Join-Path $OnlineRoot $SettingsEntry)) -ceq $Settings) 'Manifest deployment did not restore the model and MCP patch.'
+        $BadArchive = Join-Path $Run 'invalid.credentials.zip'
+        $ZipFile = [IO.Compression.ZipFile]::Open($BadArchive, 'Create')
+        try {
+            $Writer = [IO.StreamWriter]::new($ZipFile.CreateEntry($SettingsEntry).Open())
+            try { $Writer.Write('[{"insert":[{"name":"unrelated-plugin","config":{}}]}]') } finally { $Writer.Dispose() }
+        } finally { $ZipFile.Dispose() }
+        $BadTarget = Join-Path $Run 'invalid-settings-target'
+        $BadLog = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Online -ManifestPath $Manifest -CredentialPath $BadArchive -Destination $BadTarget -ProxyMode Direct -NonInteractive 2>&1 | Out-String
+        Assert-Test ($LASTEXITCODE -ne 0 -and !(Test-Path -LiteralPath $BadTarget) -and $BadLog -match 'Could not process.*settings') 'Manifest deployment accepted an unsupported loader directive.'
+    }
 
     $Empty = Join-Path $Run 'empty destination'
     $Stage = Join-Path $Run 'rollback fixture'
@@ -113,5 +145,7 @@ try {
 } finally {
     $env:DSH_PORTABLE_LANG = $OriginalLanguage
     $env:DSH_PORTABLE_NO_SPLASH = $OriginalSplash
+    $env:PORTABLE_TEST_NODE = $OriginalTestNode
+    $env:PORTABLE_TEST_YAML = $OriginalTestYaml
     if ((Resolve-Path -LiteralPath $Run).ProviderPath -ceq $Run) { Remove-Item -LiteralPath $Run -Force -Recurse }
 }

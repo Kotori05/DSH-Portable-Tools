@@ -15,7 +15,14 @@ Choose **7** to repair Web Profile dependencies using a matching pnpm lockfile. 
 
 ## Credential ZIP
 
-To preserve credential configuration, type `y` at the credential prompt, review the file list, and type `INCLUDE`. This creates a separate unencrypted `.credentials.zip`. Supported files, when present, are `.env`, `data/.env`, `data/.credentials.yaml`, and `config/npmrc`. The ZIP preserves the original relative paths and content. Keep it private. Personal plugin settings, OAuth sessions, and machine-bound logins are outside this bundle.
+Type `y` at the credential prompt, review the archive paths, and type `INCLUDE`. This creates a separate unencrypted `.credentials.zip`. To create only this private ZIP, choose **3 → 4** in the installed tools menu. It requires no 7-Zip. Select it alongside the JSON manifest when deploying.
+
+- The ZIP preserves `.env`, `data/.env`, `data/.credentials.yaml`, and `config/npmrc` byte for byte.
+- User and Profile patches contribute settings for built-in model providers and the default model. API endpoints, protocols, model catalogs, credential references, and the chosen default reasoning effort are restored to their original Profile.
+- MCP settings include `mcp-manager` and `@deepseek-ai/dsh-mcp-client` entries declared in top-level `insert` lists. Selected settings must be plain YAML data. Cordis `!!js` expressions, YAML aliases, nested insertions, and unrelated plugin entries require separate migration. Stdio commands, paths, and executables must work on the destination PC.
+- For the MCP Connector marketplace, export redacted JSON from **Installed → Configuration backup**, import it in the destination plugin, and fill in placeholders. Reauthorize OAuth connections on the destination.
+
+Keep this ZIP private. The confirmation shows paths only.
 
 ## Deployment
 

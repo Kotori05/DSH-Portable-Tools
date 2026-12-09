@@ -33,8 +33,9 @@ Open the menu in an installed copy, choose **3**, then choose a package type.
 | 1 | Clean ZIP with DSH, Node, and the full deployment and packaging tools | Extract and run the root `portable.cmd`, or import the ZIP with deployment option **1** |
 | 2 | Plugins ZIP with the same tools plus installed Profile plugins and portable metadata | Use it the same way as a Clean ZIP. The extracted installation can package itself again |
 | 3 | One deployment manifest JSON with DSH, Node, and supported Profile dependency versions | Extract the tools release ZIP and import the JSON with first-run deployment option **3** |
+| 4 | Private credentials and settings ZIP with model API endpoints and built-in MCP manager configuration | Select the `.credentials.zip` alongside the manifest or runtime ZIP during deployment |
 
-Runtime ZIP packaging uses 7-Zip. The menu offers to download a standalone copy if needed. Manifest export writes its JSON directly. To transfer credential configuration, confirm `y` and `INCLUDE` during ZIP packaging and supply the resulting `.credentials.zip` separately during deployment. Keep that unencrypted archive private. [Packaging and migration guide](root/README-packaging.en.md)
+Runtime ZIP packaging uses 7-Zip. The manifest and private settings ZIP can be exported separately without 7-Zip. To generate the private ZIP alongside a runtime ZIP, confirm `y` and `INCLUDE` during packaging. Keep the unencrypted ZIP private. [Packaging and migration guide](root/README-packaging.en.md)
 
 ## Network proxy
 

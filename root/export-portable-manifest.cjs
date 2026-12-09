@@ -71,7 +71,8 @@ function exportManifest(root) {
       if (!Array.isArray(bundles) || bundles.some(pkg => typeof pkg !== 'string' || !packageName.test(pkg))) {
         throw Error(text('Invalid bundle list in Profile {name}.', { name }));
       }
-      if (Object.keys(dependencies).length || bundles.length) profiles.push({ name, dependencies, bundles });
+      // An initialized Profile can hold model/MCP settings even without packages.
+      profiles.push({ name, dependencies, bundles });
     }
   }
   return { schemaVersion: 1, dshVersion: core.version, nodeVersion: process.versions.node, profiles };

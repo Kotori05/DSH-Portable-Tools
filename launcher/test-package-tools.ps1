@@ -40,8 +40,59 @@ try {
     Write-SmokeFile $Fixture 'node_modules\@deepseek-ai\dsh\package.json' "{`"name`":`"@deepseek-ai/dsh`",`"version`":`"1.2.3`"}`n"
     Write-SmokeFile $Fixture 'node_modules\@deepseek-ai\dsh\lib\bin.js' "process.exit(0);`n"
     Write-SmokeFile $Fixture 'data\profiles\web\package.json' '{"name":"dsh-profile-web","dependencies":{"demo-addon":"1.0.0"},"dsh":{"profile":{"bundles":["demo-addon"]}}}'
+    Write-SmokeFile $Fixture 'data\profiles\lab\package.json' '{"name":"dsh-profile-lab","dependencies":{},"dsh":{"profile":{"bundles":[]}}}'
     Write-SmokeFile $Fixture 'data\profiles\web\node_modules\demo-addon\package.json' '{"name":"demo-addon","version":"1.0.0"}'
     Write-SmokeFile $Fixture 'data\profiles\web\node_modules\demo-addon\index.js' 'module.exports = true;'
+    $Yaml = & $RealNode -p 'require.resolve(`yaml/package.json`, { paths: [process.env.DSH_INSTALL_DIR] })'
+    if ($LASTEXITCODE) { throw 'Could not resolve the installed DSH YAML dependency for this test.' }
+    Copy-Item -LiteralPath ([IO.Path]::GetDirectoryName($Yaml)) -Destination (Join-Path $Fixture 'node_modules\yaml') -Recurse
+    Write-SmokeFile $Fixture 'data\.credentials.yaml' "keys:`n  TEST_GATEWAY_KEY: fixture-only-key`n"
+    Write-SmokeFile $Fixture 'data\profiles\web\cordis.patch.yml' @'
+- id: llm-pi-ai
+  config:
+    providers:
+      test-gateway:
+        baseURL: https://gateway.example.invalid/v1
+        api: openai-responses
+        apiKeyEnv: TEST_GATEWAY_KEY
+        models:
+          - id: test-model
+- id: mcp-manager
+  config:
+    servers:
+      demo:
+        enabled: false
+        transport: streamable-http
+        url: https://mcp.example.invalid/mcp
+        headers:
+          Authorization: 'Bearer ${credential:TEST_GATEWAY_KEY}'
+- id: mcp-manager
+  disabled: true
+- id: agent-default-model
+  config:
+    provider: test-gateway
+    model: test-model
+    reasoningEffort: high
+- insert:
+    - id: demo-stdio
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: demo-stdio
+        transport: stdio
+        command: fixture-command
+        args: ['--stdio']
+        env:
+          FIXTURE_TOKEN: fixture-only-key
+    - id: other-stdio
+      name: unrelated-addon
+      config: {}
+- id: unrelated-plugin
+  config: !!js 'doNotCopy()'
+'@
+    Write-SmokeFile $Fixture 'data\cordis.patch.yml' @'
+- id: llm-deepseek
+  config: { baseURL: 'https://deepseek.example.invalid/anthropic', apiKeyEnv: TEST_GATEWAY_KEY }
+'@
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -63,6 +114,9 @@ try {
                 if (!$Names.Contains($Name)) { throw "$Variant archive omitted listed deployment tool: $Name" }
             }
             if ($Names.Contains('portable-tools/tools/local-cache-test.exe') -or $Names.Contains('portable-tools/assets/unlisted-test.png')) { throw 'Unlisted tool files were included.' }
+            foreach ($PrivatePath in 'data/.credentials.yaml','data/cordis.patch.yml','data/profiles/web/cordis.patch.yml') {
+                if ($Names.Contains($PrivatePath)) { throw 'Private configuration was included in the main package.' }
+            }
             if ($Variant -eq 'Clean' -and $Names.Contains('data/profiles/web/node_modules/demo-addon/index.js')) { throw 'Clean package unexpectedly contains installed profile code.' }
             if ($Variant -eq 'Plugins' -and !$Names.Contains('data/profiles/web/node_modules/demo-addon/index.js')) { throw 'Plugins package omitted installed profile code.' }
         } finally { $Archive.Dispose() }
@@ -72,11 +126,38 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $Extract 'DSH Portable Setup.lnk') -PathType Leaf)) { throw "$Variant archive did not extract its deployment shortcut." }
     }
 
+    $PrivateZip = Join-Path $Run 'migration.credentials.zip'
+    $CompatPowerShell = Join-Path $PSHOME 'powershell.exe'
+    $PrivateLog = @('4','y','INCLUDE') | & $CompatPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'package-portable.ps1') -OutputPath $PrivateZip 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($PrivateZip)) { throw "Could not export a standalone credential ZIP: $PrivateLog" }
+    if ($PrivateLog -match 'fixture-only-key|gateway\.example\.invalid|mcp\.example\.invalid') { throw 'A private setting was printed during export.' }
+
     $ExtractedTools = Join-Path $Run 'extracted-Clean\portable-tools'
     $Deployed = Join-Path $Run 'deployed-from-bundle'
-    $DeployLog = & (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ExtractedTools 'deploy-portable.ps1') -NonInteractive -PackagePath (Join-Path $Run 'DSH-1.2.3-clean.zip') -Destination $Deployed 2>&1 | Out-String
+    $DeployLog = & $CompatPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ExtractedTools 'deploy-portable.ps1') -NonInteractive -PackagePath (Join-Path $Run 'DSH-1.2.3-clean.zip') -CredentialPath $PrivateZip -Destination $Deployed 2>&1 | Out-String
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $Deployed 'portable-tools\package-portable.ps1') -PathType Leaf)) {
         throw "The bundled deployment tool failed to deploy its ZIP: $DeployLog"
+    }
+    $Settings = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $Deployed 'data\profiles\web\cordis.patch.yml')))
+    $Gateway = $Settings[0].config.providers.'test-gateway'
+    $Mcp = $Settings[1].config.servers.demo
+    if ($Settings.Count -ne 5 -or $Settings[2].id -ne 'mcp-manager' -or $Settings[2].disabled -ne $true -or $Gateway.baseURL -ne 'https://gateway.example.invalid/v1' -or $Gateway.api -ne 'openai-responses' -or
+        $Gateway.apiKeyEnv -ne 'TEST_GATEWAY_KEY' -or $Gateway.models[0].id -ne 'test-model' -or
+        $Mcp.enabled -ne $false -or $Mcp.url -ne 'https://mcp.example.invalid/mcp' -or $Mcp.headers.Authorization -cne 'Bearer ${credential:TEST_GATEWAY_KEY}') {
+        throw 'The restored Web patch did not preserve model and MCP settings.'
+    }
+    $DefaultModel = $Settings[3].config
+    if ($Settings[3].id -ne 'agent-default-model' -or $DefaultModel.provider -ne 'test-gateway' -or
+        $DefaultModel.model -ne 'test-model' -or $DefaultModel.reasoningEffort -ne 'high') { throw 'The default model was not restored.' }
+    $Clients = @($Settings[4].insert)
+    if ($Clients.Count -ne 1 -or $Clients[0].name -ne '@deepseek-ai/dsh-mcp-client' -or
+        $Clients[0].config.command -ne 'fixture-command' -or $Clients[0].config.env.FIXTURE_TOKEN -ne 'fixture-only-key') {
+        throw 'The approved manual MCP client shape was not restored or another plugin was copied.'
+    }
+    $GlobalSettings = [IO.File]::ReadAllText((Join-Path $Deployed 'data\cordis.patch.yml')) | ConvertFrom-Json
+    if ($GlobalSettings.config.baseURL -ne 'https://deepseek.example.invalid/anthropic' -or
+        (Get-FileHash (Join-Path $Fixture 'data\.credentials.yaml')).Hash -ne (Get-FileHash (Join-Path $Deployed 'data\.credentials.yaml')).Hash) {
+        throw 'The restored user patch or credential store did not match the fixture.'
     }
     $Repack = Join-Path $Run 'repacked-1.2.3-clean.zip'
     $null = Invoke-SmokePack 'Clean' $Repack (Join-Path $Deployed 'portable-tools')
@@ -93,8 +174,9 @@ try {
     if (!(Test-Path -LiteralPath $ManifestPath -PathType Leaf)) { throw "Manifest-only mode did not write JSON: $ManifestLog" }
     if (@(Get-ChildItem -LiteralPath $ManifestDirectory -Force).Count -ne 1) { throw 'Manifest-only mode unexpectedly wrote another file or directory.' }
     $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
-    if ($Manifest.dshVersion -ne '1.2.3') { throw 'Manifest-only output did not contain the expected DSH version.' }
-    Write-Host 'Packaging smoke test passed: Clean and Plugins ZIPs contain the full deployment tools and launcher assets; Manifest writes JSON only.'
+    if ($Manifest.dshVersion -ne '1.2.3' -or 'lab' -notin $Manifest.profiles.name) { throw 'Manifest-only output omitted the DSH version or the Profile with no packages.' }
+    if ([IO.File]::ReadAllText($ManifestPath) -match 'fixture-only-key|gateway\.example\.invalid|mcp\.example\.invalid') { throw 'Private configuration was written into the public JSON manifest.' }
+    Write-Host 'Packaging smoke test passed: private model/MCP settings and credentials restore from the companion ZIP, public archives exclude them, and Manifest writes JSON only.'
 } finally {
     if (Test-Path -LiteralPath $Run) { Remove-Item -LiteralPath $Run -Recurse -Force }
 }

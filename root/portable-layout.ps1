@@ -20,7 +20,7 @@ function Get-PortableToolFiles {
         'upgrade-dsh.cmd', 'upgrade-dsh.ps1', 'portable-node-upgrade.ps1', 'portable-node-plan.cjs',
         'portable-upgrade-network.ps1', 'portable-proxy.ps1', 'portable-git-install.ps1', 'portable-git-download.cjs',
         'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
-        'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1', 'portable-deployment.ps1', 'portable-deploy-prompt.ps1',
+        'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1', 'portable-settings-archive.cjs', 'portable-deployment.ps1', 'portable-deploy-prompt.ps1',
         'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',
         'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs', 'locales\zh-CN-online.json',
         'diagnose-config.cmd', 'diagnose-config.ps1', 'portable-integrity.ps1', 'portable-profile-integrity.cjs',

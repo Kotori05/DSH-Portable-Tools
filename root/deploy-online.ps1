@@ -345,9 +345,10 @@ function Add-OnlineCredentials([string]$TargetRoot, [string]$Path) {
         if (!$Entries.Count) { throw (Get-OnlineText 'emptyCredentials' 'The credential ZIP is empty.') }
         foreach ($Entry in $Entries) {
             $Target = Join-Path $TargetRoot $Entry.Name.Replace('/', '\')
-            Assert-OnlineLocal (Get-Item -LiteralPath ([IO.Path]::GetDirectoryName($Target)) -Force)
+            New-OnlineDirectory ([IO.Path]::GetDirectoryName($Target))
             [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry.Entry, $Target, $false)
         }
+        Assert-PortableCredentialSettings $TargetRoot $Entries
     } finally { $Zip.Dispose() }
 }
 

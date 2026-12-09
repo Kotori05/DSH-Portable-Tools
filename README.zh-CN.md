@@ -33,8 +33,9 @@ Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的
 | 1 | 纯净版 ZIP，包含 DSH、Node 和完整部署及打包工具 | 在目标机直接解压并运行根目录的 `portable.cmd`，也可用部署菜单的 **1** 导入 |
 | 2 | 含插件版 ZIP，另包含已安装的 Profile 插件和可移植的配置 | 与纯净版 ZIP 的用法相同，解压后的安装也能再次打包 |
 | 3 | 单个部署清单 JSON，记录 DSH、Node 和受支持的 Profile 依赖版本 | 在目标机解压工具发行 ZIP，从首次部署菜单选 **3** 导入 JSON |
+| 4 | 独立密钥及设置 ZIP，含模型 API 地址和 DSH 自带 MCP 管理器配置 | 按清单或 ZIP 部署时同时选择 `.credentials.zip` |
 
-打包运行时 ZIP 需要 7-Zip。菜单可在本机没有 7-Zip 时下载独立版本。仅导出清单可直接生成 JSON。需要迁移密钥配置时，打包 ZIP 时依次输入 `y` 和 `INCLUDE`，并在部署时指定单独生成的 `.credentials.zip`。该密钥 ZIP 未加密，请单独保管。[完整打包与迁移说明](root/README-packaging.md)
+打包运行时 ZIP 需要 7-Zip。单独导出清单或密钥包均无需 7-Zip。也可以在打包运行时 ZIP 时输入 `y` 和 `INCLUDE`，同时生成密钥包。密钥 ZIP 未加密，请单独保管。[完整打包与迁移说明](root/README-packaging.md)
 
 ## 联网代理
 
