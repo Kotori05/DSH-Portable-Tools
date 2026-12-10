@@ -96,3 +96,5 @@ try {
 } finally {
     if (Test-Path -LiteralPath $Run) { Remove-Item -LiteralPath $Run -Force -Recurse }
 }
+# The invalid-menu test intentionally leaves a native command exit code of 1.
+exit 0
