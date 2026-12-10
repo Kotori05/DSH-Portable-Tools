@@ -75,7 +75,7 @@ Web Profile 的文件按用途迁移：
 
 - `data/.credentials.yaml`、`data/.env`、根目录 `.env` 和 `config/npmrc` 保留原始内容。
 - DSH 用户层和各 Profile 的补丁导出内置模型提供商及默认模型设置。模型的 API 地址、协议、模型列表、密钥引用和默认推理强度随对应 Profile 一起恢复。
-- MCP 设置包括 `mcp-manager` 和补丁顶层 `insert` 中直接声明的 `@deepseek-ai/dsh-mcp-client`。支持普通 YAML 数据。`!!js`、YAML 别名、嵌套插入及其他插件条目需另行迁移。stdio 服务的命令、路径和本机程序需在目标机可用。
+- MCP 设置包括 `mcp-manager` 和补丁顶层 `insert` 中直接声明的 `@deepseek-ai/dsh-mcp-client`。支持普通 YAML 数据。`!!js`、YAML 别名、嵌套插入及其他插件条目需另行迁移。stdio 服务的命令、路径和本机程序需在目标机可用。旧版 OpenAlex 本地启动器缺少服务入口或指南文件时，部署会保留其配置并标记为停用。重新安装服务后，可改用便携 Node.js 直接运行服务器的 `dist/index.js`，使服务器从自己的 npm 包加载指南。
 - 「MCP 连接器」市场插件的已配置连接使用「已安装 → 配置备份」导出脱敏 JSON，在目标机重新导入并填写占位符。OAuth 项需重新授权。
 
 **密钥 ZIP 未加密。** 确认画面只显示归档路径。请私下保存和传输这份 ZIP，公开分发时只使用主包和清单。
@@ -86,7 +86,7 @@ Web Profile 的文件按用途迁移：
 
 在线部署会从 Node.js 下载并校验 Windows ZIP，再从公共 npm 注册表安装指定 DSH 版本。默认选择匹配系统架构的 Windows Node LTS，也可传入 `-NodeVersion` 固定稳定版。
 
-在原设备上选 **3 → 3** 导出 JSON 清单，再在新设备的首次部署菜单选 **3** 导入。清单记录 DSH 和 Node 版本、Profile 的直接依赖版本或公开 GitHub 提交及插件启用列表。部署时重新解析间接依赖。清单不携带会话、用户补丁、插件设置或密钥。遇到本地、私有或无法固定版本的依赖时，导出会提示对应的包。请仅使用信任来源的清单。
+在原设备上选 **3 → 3** 导出 JSON 清单，再在新设备的首次部署菜单选 **3** 导入。也可从新解压的 Windows 工具包运行 `package-portable.ps1 -Root 'D:\DSH' -Variant Manifest -OutputPath 'D:\dsh.deploy.json' -NonInteractive`，直接读取已有安装。清单记录 DSH 和 Node 版本、Profile 的直接依赖版本或公开 GitHub 提交及插件启用列表。部署时重新解析间接依赖。清单不携带会话、用户补丁、插件设置或密钥。遇到本地、私有或无法固定版本的依赖时，导出会提示对应的包。请仅使用信任来源的清单。
 
 ```powershell
 .\portable-tools\package-portable.cmd -Variant Manifest -NonInteractive

@@ -4,11 +4,51 @@
 
 [English](README.md)
 
-Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的工具，支持 Windows PowerShell 5.1。
+用于部署、启动、更新和打包 DeepSeek Harness 便携版的工具。Windows 支持 Windows PowerShell 5.1，Linux 支持带 glibc 的 x86-64 和 ARM64 系统，包括 WSL2 Ubuntu。
 
-## 首次部署
+## 选择发行包
 
-1. 从 [GitHub Releases](../../releases/latest) 下载 **`DSH-Portable-Tools.zip`**，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `DSH Portable Setup.lnk`。也可直接运行里面的 `portable-tools\portable.cmd`。
+| 发行包 | 平台 | 入口 |
+|---|---|---|
+| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/DSH Portable Setup.lnk` |
+| `DSH-Portable-Tools-linux.tar.gz` | Linux、WSL2 Ubuntu | `DeepSeekHarness/portable-tools/linux/portable.sh` |
+
+两个发行包分别解压出名为 `DeepSeekHarness` 的文件夹，各自包含对应平台的部署工具。首次在线部署会下载相应平台的 Node.js 和 DSH。从 [GitHub Releases](../../releases/latest) 下载。
+
+## Linux 与 WSL2 Ubuntu
+
+在 Linux shell 中运行 `bash portable-tools/linux/portable.sh` 打开菜单，也可以在命令后加子命令直接执行。菜单可启动 Web、更新、打包、部署及自检。在线部署使用 Bash、`curl`、GNU `tar` 和常规系统工具，运行及更新需要 `flock`，启动、自检、清单导入及离线归档需要 Python 3。WSL2 可从 `/mnt/c` 等 Windows 盘运行解压后的工具，建议把**安装目录**放在 Ubuntu 的 `$HOME` 下。Windows 盘挂载未启用 Linux 权限元数据时，DSH 无法将凭据限制为仅所有者可读写，启动前会给出提示。
+
+```bash
+# 在解压得到的 DeepSeekHarness 文件夹中运行
+bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --version 0.2.2-rc.5
+
+# 使用安装目录里的脚本
+portable="$HOME/DeepSeekHarness/portable-tools/linux/portable.sh"
+bash "$portable" doctor
+bash "$portable" start --port 3080
+```
+
+启动时会显示等待进度，Web 就绪后打印浏览器地址。按 Ctrl+C 可退出。WSL2 未指定端口时自动选择空闲端口，也可显式指定 `--port 3081`。WSL2 启用本机端口转发时，可以在 Windows 浏览器打开同一地址。启动默认等候 120 秒，WSL 的 Windows 挂载盘上等候 240 秒。可通过 `DSH_PORTABLE_START_TIMEOUT` 调整秒数，`0` 表示持续等待。`doctor` 会核对运行时、Profile 锁文件、Bundle、pnpm 路径和 peer 依赖。部署显示各阶段进度，失败时打印保留下来的诊断日志路径。
+
+| 操作 | 命令 |
+|---|---|
+| 指定 Node.js 版本 | `bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --version 0.2.2-rc.5 --node 24.22.1` |
+| 从部署清单安装 | `bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --manifest release.deploy.json` |
+| 复用已有的 Linux 便携 Node.js | 在部署命令末尾加 `--node-dir /path/to/wsl-node`。工具会检查架构和所需版本，再复制到安装目录 |
+| 运行 DSH CLI | `bash "$portable" dsh --version` |
+| 更新 DSH 或同时更新 Node.js | 停止 DSH 后运行 `bash "$portable" update 0.2.2-rc.5`，需要时加 `--node 24.22.1` |
+| 导出跨平台部署清单 | `bash "$portable" manifest > release.deploy.json` |
+| 打包离线安装 | `bash "$portable" package portable.tar.gz`，需要带 Profile 插件时加 `--with-plugins` |
+| 恢复离线安装 | `bash portable-tools/linux/portable.sh restore portable.tar.gz "$HOME/dsh-restored"` |
+
+在线部署可使用尚不存在的路径或空目录。离线恢复要求目标路径尚不存在。在线部署默认选用匹配本机架构的 Node.js LTS，并校验官方 SHA-256。精确版本可通过 `--node` 固定。Linux 离线归档用于相同 CPU 架构的 Linux 或 WSL2 机器，包含运行时和工具；带插件的归档还包含 Profile 依赖及其安装元数据。迁移到不同操作系统或 CPU 架构时使用部署清单，它会重新安装目标平台的依赖。部署清单和 Linux 归档都不包含凭据、聊天记录或工作区文件。Linux 联网遵循 shell 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 设置。
+
+更新 Linux 工具时，先退出 DSH，再将新发行包中的 `portable-tools` 合并到当前安装目录。`start` 会在启动前打印 ROOT、DSH_HOME、Node、pnpm、Web Profile 配置、锁文件和存储路径的检查结果。完整的安装与 peer 依赖检查可用 `doctor`。
+
+## Windows 首次部署
+
+1. 下载 Windows ZIP，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `DSH Portable Setup.lnk`。也可直接运行里面的 `portable-tools\portable.cmd`。
 2. 在部署菜单选择来源。把清单 JSON 和可选的 `.credentials.zip` 放在解压后的 `DeepSeekHarness` 根目录，即可按编号选择。也可输入 `B` 打开 Windows 文件选择窗口，或直接输入路径。密钥 ZIP 可按回车跳过。
 
    | 选项 | 部署来源 |
@@ -57,4 +97,16 @@ Windows 上用于部署、启动、更新和打包 DeepSeek Harness 便携版的
 
 ## 构建工具发行包
 
-在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build-release-zip.ps1`，产物为 `dist/DSH-Portable-Tools.zip`。
+在仓库根目录运行以下命令。Windows ZIP 由 Windows PowerShell 5.1 构建，Linux tarball 可在 Linux、WSL2 或 Windows 上用 Python 3 构建。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build-release-zip.ps1
+```
+
+```bash
+python3 launcher/build-release-tar.py
+```
+
+产物位于 `dist/`。推送 Git 标签时，GitHub Actions 构建 Windows ZIP 和 Linux tarball，并添加到对应 Release。手动运行工作流也可以构建并下载产物。
+
+要验证 Linux 在线部署、Web 启动、清单导出和离线恢复，可在能访问 Node.js 和 npm 下载源的 Linux 或 WSL2 中运行 `bash tests/portable-linux-smoke.sh`。

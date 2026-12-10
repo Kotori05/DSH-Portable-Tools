@@ -41,13 +41,17 @@ try {
     [IO.File]::WriteAllText($Manifest, '{"schemaVersion":1,"dshVersion":"0.2.2-rc.5","nodeVersion":"24.22.1","profiles":[]}')
     New-TestZip $Credentials '.env'
     New-TestZip $Zip @('package.json','runtime/node/node.exe','node_modules/.bin/dsh.cmd','node_modules/@deepseek-ai/dsh/package.json',
-        'portable.cmd','portable-tools/portable-menu.ps1','portable-tools/portable.cmd','DSH Portable Setup.lnk')
+        'portable.cmd','portable-tools/portable-menu.ps1','portable-tools/portable.cmd','DSH Portable Setup.lnk',
+        'data/profiles/web/pnpm-lock.yaml','data/profiles/web/node_modules/.modules.yaml',
+        'data/profiles/web/node_modules/.pnpm/lock.yaml','data/profiles/web/node_modules/.pnpm-workspace-state-v1.json')
     $cmd = Join-Path $ZipRoot 'portable-tools\portable.cmd'
     $before = (Get-FileHash -LiteralPath $cmd).Hash
     $output = @('1','1','1','','','') | & $cmd 2>&1 | Out-String
     Assert-Test ($LASTEXITCODE -eq 0 -and $output -match 'Deployed:' -and $output -match '1\. DSH-clean\.credentials\.zip') $output
     Assert-Test ((Get-FileHash -LiteralPath $cmd).Hash -eq $before) 'Deployment replaced the tool CMD alongside the running menu.'
     Assert-Test ((Test-Path -LiteralPath (Join-Path $ZipRoot '.env')) -and (Test-Path -LiteralPath $Manifest)) 'Credentials were not restored or the source manifest was removed.'
+    Assert-Test (Test-Path -LiteralPath (Join-Path $ZipRoot 'data/profiles/web/pnpm-lock.yaml')) 'ZIP deployment omitted the portable Profile lockfile.'
+    Assert-Test (!(Test-Path -LiteralPath (Join-Path $ZipRoot 'data/profiles/web/node_modules'))) 'ZIP deployment copied machine-specific pnpm state.'
     try { $null = Get-PortableDeploymentTarget $ZipRoot; $OccupiedRejected = $false }
     catch { $OccupiedRejected = $_.Exception.Message -match 'already contains an installation' }
     Assert-Test $OccupiedRejected 'An existing installation should be rejected.'
@@ -94,6 +98,46 @@ try {
     Assert-Test (Test-Path -LiteralPath (Join-Path $OnlineRoot '.env')) 'Manifest deployment did not restore the selected credential ZIP.'
     if ($NodePath -and $DshInstallDir) {
         Assert-Test ([IO.File]::ReadAllText((Join-Path $OnlineRoot $SettingsEntry)) -ceq $Settings) 'Manifest deployment did not restore the model and MCP patch.'
+        $LegacyRow = '{"insert":[{"name":"@deepseek-ai/dsh-mcp-client","id":"mcp-openalex","config":{"transport":"stdio","serverName":"openalex","command":"node","args":["-e","pathToFileURL(node_modules/openalex-mcp-server)"]}}]}'
+        $LegacyArchive = Join-Path $Run 'legacy-openalex.credentials.zip'
+        $ZipFile = [IO.Compression.ZipFile]::Open($LegacyArchive, 'Create')
+        try {
+            $Writer = [IO.StreamWriter]::new($ZipFile.CreateEntry($SettingsEntry).Open())
+            try { $Writer.Write($Settings.Substring(0, $Settings.Length - 1) + ',' + $LegacyRow + ']') } finally { $Writer.Dispose() }
+        } finally { $ZipFile.Dispose() }
+        $LegacyTarget = Join-Path $Run 'legacy-openalex-target'
+        $LegacyLog = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Online -ManifestPath $Manifest -CredentialPath $LegacyArchive -Destination $LegacyTarget -ProxyMode Direct -NonInteractive 2>&1 | Out-String
+        Assert-Test ($LASTEXITCODE -eq 0 -and $LegacyLog -match 'OpenAlex MCP configuration as disabled') $LegacyLog
+        $Restored = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $LegacyTarget $SettingsEntry)))
+        Assert-Test ($Restored[-1].insert[0].disabled -and !$Restored[-2].insert[0].disabled) 'Only the dangling legacy OpenAlex row should be disabled.'
+
+        $Modules = Join-Path $LegacyTarget 'data/profiles/web/node_modules'
+        [void][IO.Directory]::CreateDirectory($Modules)
+        $Script = @'
+const path = require(`node:path`);
+const fs = require(`node:fs`);
+const assert = require(`node:assert/strict`);
+const [stage, destination] = process.argv.slice(1);
+const helper = require(path.join(stage, `portable-tools/portable-locks.cjs`));
+const yaml = require(path.join(stage, `node_modules/yaml`));
+const profile = path.join(stage, `data/profiles/web`);
+const file = path.join(profile, `node_modules/.modules.yaml`);
+for (const relative of [false, true]) {
+  fs.writeFileSync(file, yaml.stringify({
+    storeDir: path.join(stage, `cache/pnpm-store/v11`),
+    virtualStoreDir: relative ? `.pnpm` : path.join(profile, `node_modules/.pnpm`),
+  }));
+  helper.relocateProfileMetadata(stage, profile, destination);
+  const metadata = yaml.parse(fs.readFileSync(file, `utf8`));
+  assert.equal(metadata.storeDir, path.join(destination, `cache/pnpm-store/v11`));
+  assert.equal(metadata.virtualStoreDir, relative ? `.pnpm` : path.join(destination, `data/profiles/web/node_modules/.pnpm`));
+}
+fs.writeFileSync(file, yaml.stringify({ virtualStoreDir: path.join(destination, `.pnpm`) }));
+assert.throws(() => helper.relocateProfileMetadata(stage, profile, destination), /outside deployment staging/);
+'@
+        & $env:PORTABLE_TEST_NODE -e $Script $LegacyTarget (Join-Path $Run 'published relocation')
+        Assert-Test ($LASTEXITCODE -eq 0) 'pnpm metadata relocation regression failed.'
+
         $BadArchive = Join-Path $Run 'invalid.credentials.zip'
         $ZipFile = [IO.Compression.ZipFile]::Open($BadArchive, 'Create')
         try {

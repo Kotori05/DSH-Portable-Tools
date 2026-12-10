@@ -1,5 +1,6 @@
-# Local development notes
+# Local development notes and generated Python bytecode
 MIGRATION.md
+__pycache__/
 
 # Generated launcher files
 /root/DSH Portable Setup.exe

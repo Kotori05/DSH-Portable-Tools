@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
-    [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'root'),
-    [string]$OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\DSH-Portable-Tools.zip')
+    [string]$Root,
+    [string]$OutputPath,
+    [ValidateSet('Windows')][string]$Platform
 )
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'build-release-zip.ps1') -Root $Root -OutputPath $OutputPath
+& (Join-Path $PSScriptRoot 'build-release-zip.ps1') @PSBoundParameters
 exit $LASTEXITCODE

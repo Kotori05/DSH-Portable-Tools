@@ -1,0 +1,108 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test Windows ZIP
+        run: .\launcher\test-release-zip.ps1 -Platform Windows -OutputPath dist\DSH-Portable-Tools-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-tools-windows-zip
+          path: dist/DSH-Portable-Tools-windows.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test Linux tarball
+        run: |
+          python3 launcher/build-release-tar.py
+          python3 - <<'PY'
+          from pathlib import Path
+          import tarfile
+
+          tools = 'DeepSeekHarness/portable-tools'
+          entries = Path('launcher/linux-release-files.txt').read_text().splitlines()
+          expected = sorted(f'{tools}/{entry}' for entry in entries)
+          with tarfile.open('dist/DSH-Portable-Tools-linux.tar.gz', 'r:gz') as archive:
+              members = archive.getmembers()
+              assert sorted(member.name for member in members if member.isfile()) == expected
+              assert sorted(member.name for member in members if not member.isfile()) == [
+                  'DeepSeekHarness', tools, f'{tools}/linux',
+              ]
+              for member in members:
+                  if member.name.endswith('.sh'):
+                      assert member.mode == 0o755, member.name
+                      assert b'\r\n' not in archive.extractfile(member).read(), member.name
+          PY
+          tar -xzf dist/DSH-Portable-Tools-linux.tar.gz -C "$RUNNER_TEMP"
+          for script in "$RUNNER_TEMP"/DeepSeekHarness/portable-tools/linux/*.sh; do
+            bash -n "$script"
+          done
+          bash "$RUNNER_TEMP/DeepSeekHarness/portable-tools/linux/portable.sh" help
+      - name: Test Linux offline installation archives
+        run: python3 tests/portable-archive.test.py
+      - name: Test Linux startup and menu
+        run: python3 tests/portable-web.test.py
+      - name: Test Linux deployment progress and rollback
+        run: |
+          bash tests/portable-install-progress.test.sh
+          bash tests/portable-update.test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-tools-tarball
+          path: dist/DSH-Portable-Tools-linux.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: portable-tools-*
+          merge-multiple: true
+          path: dist
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assets=(
+            dist/DSH-Portable-Tools-windows.zip
+            dist/DSH-Portable-Tools-linux.tar.gz
+          )
+          if existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
+            for asset in "${assets[@]}"; do
+              if ! grep -Fxq -- "${asset##*/}" <<< "$existing"; then
+                gh release upload "$RELEASE_TAG" "$asset"
+              fi
+            done
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --generate-notes
+          fi

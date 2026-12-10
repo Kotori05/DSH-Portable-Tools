@@ -58,7 +58,7 @@ function exportManifest(root) {
       assertLocal(manifestPath);
       const lockPath = path.join(dir, 'pnpm-lock.yaml');
       if (fs.existsSync(lockPath)) assertLocal(lockPath);
-      const { manifest, lock } = readProfile(dir);
+      const { manifest, lock } = readProfile(dir, lockPath, root);
       if (Object.keys(manifest.devDependencies || {}).length || Object.keys(manifest.optionalDependencies || {}).length) {
         throw Error(text('Profile {name} contains optional or development dependencies that cannot be exported as a deployment manifest.', { name }));
       }

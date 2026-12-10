@@ -19,7 +19,7 @@ Type `y` at the credential prompt, review the archive paths, and type `INCLUDE`.
 
 - The ZIP preserves `.env`, `data/.env`, `data/.credentials.yaml`, and `config/npmrc` byte for byte.
 - User and Profile patches contribute settings for built-in model providers and the default model. API endpoints, protocols, model catalogs, credential references, and the chosen default reasoning effort are restored to their original Profile.
-- MCP settings include `mcp-manager` and `@deepseek-ai/dsh-mcp-client` entries declared in top-level `insert` lists. Selected settings must be plain YAML data. Cordis `!!js` expressions, YAML aliases, nested insertions, and unrelated plugin entries require separate migration. Stdio commands, paths, and executables must work on the destination PC.
+- MCP settings include `mcp-manager` and `@deepseek-ai/dsh-mcp-client` entries declared in top-level `insert` lists. Selected settings must be plain YAML data. Cordis `!!js` expressions, YAML aliases, nested insertions, and unrelated plugin entries require separate migration. Stdio commands, paths, and executables must work on the destination PC. Deployment restores the legacy OpenAlex launcher in a disabled state when its local server entry or guide is missing. After installing the server, point Portable Node.js directly at the server's `dist/index.js` so the server can load its packaged guide.
 - For the MCP Connector marketplace, export redacted JSON from **Installed → Configuration backup**, import it in the destination plugin, and fill in placeholders. Reauthorize OAuth connections on the destination.
 
 Keep this ZIP private. The confirmation shows paths only.
@@ -30,7 +30,7 @@ Extract the tools release ZIP and open `DSH Portable Setup.lnk` to enter the dep
 
 The online installer uses a checksum-verified Windows Node ZIP from Node.js and exact DSH from the public npm registry. With an exact DSH version alone, it selects a Windows Node LTS release. Use `-NodeVersion` to pin a different stable release. An incompatible Node/DSH combination stops deployment before publishing the destination directory.
 
-Choose **3 → 3** from a deployed installation to export a JSON manifest. It records DSH, Node, direct Profile dependency versions or public GitHub commits, and the bundle selection. The new machine resolves transitive dependencies again. Sessions, user patches, plugin settings and secrets are outside the manifest. A local, private or otherwise unpinnable dependency stops export so you can review the Profile. Only import manifests you trust, since the packages they name can be loaded when DSH starts.
+Choose **3 → 3** from a deployed installation to export a JSON manifest. To export directly from an existing installation with a newly extracted Windows tools release, run `package-portable.ps1 -Root 'D:\DSH' -Variant Manifest -OutputPath 'D:\dsh.deploy.json' -NonInteractive`. It records DSH, Node, direct Profile dependency versions or public GitHub commits, and the bundle selection. The new machine resolves transitive dependencies again. Sessions, user patches, plugin settings and secrets are outside the manifest. A local, private or otherwise unpinnable dependency stops export so you can review the Profile. Only import manifests you trust, since the packages they name can be loaded when DSH starts.
 
 ```powershell
 .\portable-tools\deploy-portable.ps1 -PackagePath 'D:\packages\portable-plugins.zip' -CredentialPath 'D:\packages\portable-plugins.credentials.zip' -Destination 'D:\DSH Portable' -NonInteractive

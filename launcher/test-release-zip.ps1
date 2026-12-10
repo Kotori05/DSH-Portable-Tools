@@ -1,24 +1,41 @@
-param()
+[CmdletBinding()]
+param(
+    [ValidateSet('Windows')][string]$Platform = 'Windows',
+    [string]$OutputPath
+)
 $ErrorActionPreference = 'Stop'
 $Root = Join-Path (Split-Path -Parent $PSScriptRoot) 'root'
 $Run = Join-Path $PSScriptRoot ('dist\test-zip-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$Zip = Join-Path $Run 'DSH-Portable-Tools.zip'
+$Zip = if ($OutputPath) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+} else {
+    Join-Path $Run ('DSH-Portable-Tools-' + $Platform.ToLowerInvariant() + '.zip')
+}
 [void][IO.Directory]::CreateDirectory($Run)
 try {
-    & (Join-Path $PSScriptRoot 'build-release-zip.ps1') -Root $Root -OutputPath $Zip
-    if ($LASTEXITCODE) { throw 'ZIP release build failed.' }
+    & (Join-Path $PSScriptRoot 'build-release-zip.ps1') -Root $Root -OutputPath $Zip -Platform $Platform
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $Archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     try {
         $Entries = @($Archive.Entries)
-        if (!$Entries.Name.Contains('DSH Portable Setup.lnk')) { throw 'The menu shortcut is missing.' }
+        $ToolsPrefix = 'DeepSeekHarness/portable-tools/'
+        if ($Entries | Where-Object { !$_.FullName.StartsWith('DeepSeekHarness/') }) { throw 'The ZIP must extract into one DeepSeekHarness directory.' }
+        if ($Entries | Group-Object FullName | Where-Object { $_.Count -gt 1 }) { throw 'The ZIP contains duplicate entries.' }
         if ($Entries | Where-Object { $_.FullName -match '\.exe$' }) { throw 'The ZIP must not contain executable launchers.' }
         foreach ($Name in @('DeepSeekHarness/desktop.ini', 'DeepSeekHarness/DSH Portable Setup.lnk',
             'DeepSeekHarness/portable-tools/portable.cmd', 'DeepSeekHarness/portable-tools/portable-menu.ps1',
             'DeepSeekHarness/portable-tools/assets/project.png', 'DeepSeekHarness/portable-tools/assets/project.ico',
-            'DeepSeekHarness/portable-tools/assets/setup.ico', 'DeepSeekHarness/portable-tools/locales/zh-CN.json')) {
+            'DeepSeekHarness/portable-tools/assets/setup.ico', 'DeepSeekHarness/portable-tools/locales/zh-CN.json',
+            'DeepSeekHarness/portable-tools/.dsh-portable-managed')) {
             if (!$Entries.FullName.Contains($Name)) { throw "Missing archive entry $Name" }
+        }
+        $Marker = [IO.StreamReader]::new($Archive.GetEntry($ToolsPrefix + '.dsh-portable-managed').Open())
+        try {
+            if ($Marker.ReadToEnd() -cne "DSH portable tooling layout 1`n") { throw 'The Windows layout marker changed.' }
+        } finally { $Marker.Dispose() }
+        if ($Entries | Where-Object { $_.FullName.StartsWith($ToolsPrefix + 'linux/') }) {
+            throw 'The Windows ZIP contains Linux entries.'
         }
         $RootDirectory = $Archive.GetEntry('DeepSeekHarness/')
         if (!(($RootDirectory.ExternalAttributes -band 0x14) -eq 0x14)) { throw 'The root folder is missing its Windows custom-icon attributes.' }

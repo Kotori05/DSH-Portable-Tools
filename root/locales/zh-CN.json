@@ -416,6 +416,8 @@
     "archive.credentials-interactive": "导出密钥包需要交互确认。",
     "archive.settings-linked": "设置文件路径含链接或类型不符：{0}",
     "archive.settings-invalid": "无法处理 {0} 中的模型或 MCP 设置。",
+    "archive.openalex-disabled": "已还原旧版 OpenAlex MCP 配置。由于缺少本地服务入口或指南，已将该配置设为停用。请安装服务并准备指南后再启用。",
+    "repair-pnpm-store.virtual-mismatch": "[PNPM] 虚拟存储路径发生变化。记录路径为 {0}，当前路径为 {1}。",
     "archive.settings-parser": "无法使用已安装的 DSH 和 Node.js 启动设置解析器。" ,
     "manifest.no-node": "请从已部署的 Portable 安装目录导出清单。",
     "manifest.export-failed": "无法导出部署清单。",

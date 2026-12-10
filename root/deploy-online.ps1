@@ -257,7 +257,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const [root, dir, version, destination] = process.argv.slice(2);
-const { readJson: read, readUtf8 } = require(path.join(root, 'portable-tools', 'portable-utf8.cjs'));
+const { readJson: read } = require(path.join(root, 'portable-tools', 'portable-utf8.cjs'));
+const { relocateProfileMetadata } = require(path.join(root, 'portable-tools', 'portable-locks.cjs'));
 const anchor = path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
 const fromDsh = createRequire(anchor);
 const stagedPath = file => {
@@ -291,20 +292,8 @@ const stagedPath = file => {
     stagedPath(layer.packageDir);
     for (const patch of layer.patchPaths) stagedPath(patch);
   }
-  // pnpm's hoisted tree and copy import method are movable. Translate path
-  // metadata so the existing Portable store checker recognizes the moved tree.
-  const metadata = path.join(dir, 'node_modules', '.modules.yaml');
-  if (fs.existsSync(metadata)) {
-    const yaml = fromDsh('js-yaml');
-    const modules = yaml.load(readUtf8(metadata));
-    const key = 'storeDir';
-    if (typeof modules[key] === 'string' && path.isAbsolute(modules[key])) {
-      const relative = path.relative(root, modules[key]);
-      if (path.isAbsolute(relative) || relative.startsWith('..')) throw new Error('pnpm used an external store');
-      modules[key] = path.join(destination, relative);
-      fs.writeFileSync(metadata, yaml.dump(modules));
-    }
-  }
+  // The staged hoisted tree moves as a unit, including both pnpm stores.
+  relocateProfileMetadata(root, dir, destination);
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
 '@
     foreach ($Profile in $Profiles) {

@@ -76,7 +76,11 @@ try {
     $Output = $DeployTarget.Path
     $Parent = $DeployTarget.Parent
     $MainZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $PackagePath).ProviderPath)
-    $MainEntries = @(Get-PortableZipEntries $MainZip)
+    # Older ZIPs can carry pnpm state from the packaging machine. Keep the
+    # portable Profile lockfile and recreate generated state on the next install.
+    $MainEntries = @(Get-PortableZipEntries $MainZip | Where-Object {
+        $_.Name -notmatch '^(?:data/profiles/[^/]+/)?node_modules/(?:\.modules\.yaml|\.pnpm-workspace-state(?:-v1)?\.json|\.pnpm/lock\.yaml)$'
+    })
     $Names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($File in $MainEntries) { [void]$Names.Add($File.Name) }
     foreach ($Required in 'package.json', 'runtime/node/node.exe', 'node_modules/.bin/dsh.cmd', 'node_modules/@deepseek-ai/dsh/package.json') {

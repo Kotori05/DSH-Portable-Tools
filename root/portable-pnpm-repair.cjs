@@ -81,7 +81,7 @@ function applyCompatibilityPins(root, manifest, planFile) {
   return { pins: plan.pins, changed };
 }
 
-async function repair(root, profile, expectedStore, lockMode, sourceLock, planFile) {
+async function repair(root, profile, expectedStore, lockMode, sourceLock, planFile, expectedVirtualStore) {
   const { withFileLock, writeFileAtomic } = await import('@deepseek-ai/dsh-atomic-write');
   const { runProfilePnpm } = await import('@deepseek-ai/dsh-plugin-manager/operations');
   const modules = path.join(profile, 'node_modules');
@@ -139,8 +139,9 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
         throw new Error(text('pnpm install failed (exit {code}). Diagnostics: {log}', { code: install.exitCode, log: install.logPath }));
       }
       const state = checkProfile(profile);
-      const sameStore = state.storeDir && path.resolve(state.storeDir).toLowerCase() === path.resolve(expectedStore).toLowerCase();
-      if (!sameStore || !state.lockUsable || state.missing.length) {
+      const sameStore = state.storeDir && path.relative(expectedStore, state.storeDir) === '';
+      const sameVirtualStore = !expectedVirtualStore || (state.virtualStoreDir && path.relative(expectedVirtualStore, state.virtualStoreDir) === '');
+      if (!sameStore || !sameVirtualStore || !state.lockUsable || state.missing.length) {
         const summary = text('Store, lockfile or packages failed verification.');
         throw new Error(state.missing.length ? `${summary} ${state.missing.join('; ')}` : summary);
       }
@@ -174,7 +175,7 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
 }
 
 async function main() {
-  const [mode, rootArg, arg1, arg2, arg3, planFile] = process.argv.slice(2);
+  const [mode, rootArg, arg1, arg2, arg3, planFile, expectedVirtualStore] = process.argv.slice(2);
   const root = path.resolve(rootArg);
   const profile = path.join(root, 'data', 'profiles', 'web');
   if (mode === 'find-lock') {
@@ -187,7 +188,8 @@ async function main() {
       `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`));
   } else if (mode === 'repair') {
     if (arg2 !== 'frozen' && arg2 !== 'unlocked') throw new Error(text('Unknown repair mode.'));
-    await repair(root, profile, arg1, arg2, arg3 === '-' ? undefined : arg3, planFile);
+    await repair(root, profile, arg1, arg2, arg3 === '-' ? undefined : arg3,
+      planFile === '-' ? undefined : planFile, expectedVirtualStore);
   } else {
     throw new Error(text('Unknown pnpm recovery operation.'));
   }

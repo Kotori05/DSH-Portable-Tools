@@ -1,0 +1,11 @@
+export-portable-manifest.cjs
+portable-locks.cjs
+portable-utf8.cjs
+portable-i18n.cjs
+linux/portable.sh
+linux/portable-menu.sh
+linux/portable-web.py
+linux/portable-common.sh
+linux/portable-install.sh
+linux/portable-manifest.cjs
+linux/portable-archive.py

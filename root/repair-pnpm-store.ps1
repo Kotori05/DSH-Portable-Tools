@@ -34,15 +34,15 @@ function Read-ProfileState {
     return ConvertFrom-Json -InputObject ($Json -join "`n")
 }
 
-function Get-EffectiveStore {
+function Read-PnpmPath([string[]]$Arguments) {
     $PreviousEncoding = [Console]::OutputEncoding
     Push-Location -LiteralPath $Profile
     try {
         # pnpm's redirected stdout is UTF-8. PowerShell 5.1 otherwise uses the console code page.
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $Output = @(& $Pnpm store path | Where-Object { ![string]::IsNullOrWhiteSpace($_) })
+        $Output = @(& $Pnpm @Arguments | Where-Object { ![string]::IsNullOrWhiteSpace($_) })
         if ($LASTEXITCODE -ne 0 -or $Output.Count -eq 0) { throw (Get-PortableText 'repair-pnpm-store.2' 'Could not read the effective pnpm Store path.') }
-        return Normalize-Store $Output[-1]
+        return $Output[-1].Trim()
     } finally {
         [Console]::OutputEncoding = $PreviousEncoding
         Pop-Location
@@ -66,7 +66,15 @@ try {
     }
 
     $Recorded = Normalize-Store $State.storeDir
-    $Expected = Get-EffectiveStore
+    $Expected = Normalize-Store (Read-PnpmPath @('store', 'path'))
+    $RecordedVirtual = Normalize-Store $State.virtualStoreDir
+    $VirtualSetting = Read-PnpmPath @('config', 'get', 'virtual-store-dir')
+    if ($VirtualSetting -eq 'undefined') {
+        $ModulesSetting = Read-PnpmPath @('config', 'get', 'modules-dir')
+        if ($ModulesSetting -eq 'undefined') { $ModulesSetting = 'node_modules' }
+        $VirtualSetting = Join-Path $ModulesSetting '.pnpm'
+    }
+    $ExpectedVirtual = Normalize-Store $(if ([IO.Path]::IsPathRooted($VirtualSetting)) { $VirtualSetting } else { Join-Path $Profile $VirtualSetting })
     if ($State.lockUsable) {
         Write-Host (Get-PortableText 'repair-pnpm-store.5' '[PNPM] pnpm-lock.yaml matches the Web Profile manifest.')
     } elseif ($State.lockExists) {
@@ -76,7 +84,8 @@ try {
     }
     foreach ($Package in $State.missing) { Write-Warning (Get-PortableText 'repair-pnpm-store.8' '[PNPM] {0}' @(($Package))) }
     $Missing = @($State.missing).Count -gt 0
-    if (!$CompatibilityPlan -and $Recorded -and $Recorded -eq $Expected -and !$Missing -and ($Mode -eq 'Launch' -or $State.lockUsable)) {
+    if (!$CompatibilityPlan -and $Recorded -and $Recorded -eq $Expected -and $RecordedVirtual -eq $ExpectedVirtual -and
+        !$Missing -and ($Mode -eq 'Launch' -or $State.lockUsable)) {
         Write-Host (Get-PortableText 'repair-pnpm-store.9' '[PNPM] Store path is correct: {0}' @(($Expected)))
         exit 0
     }
@@ -86,6 +95,9 @@ try {
         Write-Host (Get-PortableText 'repair-pnpm-store.12' '  Current : {0}' @(($Expected)))
     } elseif (!$Recorded) {
         Write-Host (Get-PortableText 'repair-pnpm-store.13' '[PNPM] Store metadata is missing or has no storeDir.')
+    }
+    if ($RecordedVirtual -and $RecordedVirtual -ne $ExpectedVirtual) {
+        Write-Warning (Get-PortableText 'repair-pnpm-store.virtual-mismatch' '[PNPM] Virtual store changed. Recorded: {0}; expected: {1}' @($RecordedVirtual, $ExpectedVirtual))
     }
     if (!$Missing -and $Mode -eq 'Launch') {
         Write-Host (Get-PortableText 'repair-pnpm-store.14' '[PNPM] Required packages and selected bundle files are present. Launch can proceed.')
@@ -132,11 +144,10 @@ try {
         Set-PortableProxyEnvironment $PortableProxy $PreviousNetwork
     }
     $LockMode = if ($Frozen) { 'frozen' } else { 'unlocked' }
-    $InstallArgs = @($Recovery, 'repair', $Root, $Expected, $LockMode)
-    if ($SavedLock -or $CompatibilityPlan) {
-        $InstallArgs += $(if ($SavedLock) { $SavedLock } else { '-' })
-    }
-    if ($CompatibilityPlan) { $InstallArgs += (Resolve-Path -LiteralPath $CompatibilityPlan).Path }
+    $InstallArgs = @($Recovery, 'repair', $Root, $Expected, $LockMode,
+        $(if ($SavedLock) { $SavedLock } else { '-' }),
+        $(if ($CompatibilityPlan) { (Resolve-Path -LiteralPath $CompatibilityPlan).Path } else { '-' }),
+        $ExpectedVirtual)
     if (!(Add-PortableGitToPath $Root $GitPath) -and $Mode -eq 'Update') {
         $GitJson = & $Node $Recovery git-dependencies $Root
         if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.25' 'Could not determine which Profile dependencies require Git.') }

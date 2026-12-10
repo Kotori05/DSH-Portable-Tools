@@ -4,11 +4,51 @@
 
 [简体中文](README.zh-CN.md)
 
-Windows tools for deploying, starting, updating, and packaging a portable DeepSeek Harness installation. The tools run on Windows PowerShell 5.1.
+Tools for deploying, starting, updating, and packaging a portable DeepSeek Harness installation. The Windows tools run on Windows PowerShell 5.1. The Linux tools support glibc-based x86-64 and ARM64 systems, including WSL2 Ubuntu.
 
-## First deployment
+## Choose a release asset
 
-1. Download **`DSH-Portable-Tools.zip`** from [GitHub Releases](../../releases/latest) and extract the entire archive. Open the extracted `DeepSeekHarness` folder and double-click `DSH Portable Setup.lnk`. You can also run `portable-tools\portable.cmd` directly.
+| Asset | Platform | Entry point |
+|---|---|---|
+| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/DSH Portable Setup.lnk` |
+| `DSH-Portable-Tools-linux.tar.gz` | Linux and WSL2 Ubuntu | `DeepSeekHarness/portable-tools/linux/portable.sh` |
+
+Each archive extracts to its own `DeepSeekHarness` folder and contains deployment tools. The first online deployment downloads Node.js and DSH for the current platform. [GitHub Releases](../../releases/latest)
+
+## Linux and WSL2 Ubuntu
+
+Run `bash portable-tools/linux/portable.sh` in a terminal for the menu, or supply a subcommand to run it directly. The menu can start Web, update, package, deploy, and diagnose an installation. Online deployment uses Bash, `curl`, GNU `tar`, and standard system utilities. Running and updating an installation uses `flock`. Web startup, diagnostics, manifest import, and archive operations use Python 3. On WSL2, the extracted tools can reside on a Windows drive such as `/mnt/c`. Place the **installation directory** under your Ubuntu `$HOME`. Windows mounts without Linux permissions metadata cannot store DSH credentials with owner-only permissions.
+
+```bash
+# From the extracted DeepSeekHarness directory
+bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --version 0.2.2-rc.5
+
+# Use the script in the installation directory
+portable="$HOME/DeepSeekHarness/portable-tools/linux/portable.sh"
+bash "$portable" doctor
+bash "$portable" start --port 3080
+```
+
+The launcher reports startup progress and prints the Web URL when ready. Press Ctrl+C to stop. On WSL2, startup picks a free port by default. Pass `--port 3081` to select a specific port. With WSL2 localhost forwarding enabled, the URL also works from a Windows browser. The startup deadline is 120 seconds by default and 240 seconds on Windows-mounted WSL drives. Set `DSH_PORTABLE_START_TIMEOUT` to change it or `0` to wait indefinitely. `doctor` checks the runtime, Profile lockfiles, bundles, pnpm paths, and peer dependencies. Deployment reports its current phase and prints the retained diagnostic log path on failure.
+
+| Action | Command |
+|---|---|
+| Pin the Node.js version at deployment | `bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --version 0.2.2-rc.5 --node 24.22.1` |
+| Deploy from a manifest | `bash portable-tools/linux/portable.sh deploy "$HOME/DeepSeekHarness" --manifest release.deploy.json` |
+| Reuse a portable Linux Node.js runtime | Add `--node-dir /path/to/wsl-node` to the deploy command. The tools verify the architecture and required version, then copy it into the installation |
+| Run the DSH CLI | `bash "$portable" dsh --version` |
+| Update DSH and optionally Node.js | Stop DSH, then run `bash "$portable" update 0.2.2-rc.5`, adding `--node 24.22.1` to change Node.js |
+| Export a cross-platform manifest | `bash "$portable" manifest > release.deploy.json` |
+| Package an offline installation | `bash "$portable" package portable.tar.gz`, adding `--with-plugins` to include Profile plugins |
+| Restore an offline installation | `bash portable-tools/linux/portable.sh restore portable.tar.gz "$HOME/dsh-restored"` |
+
+Online deployment accepts a new path or an empty directory. Offline restore creates a new directory. Online deployment selects a Node.js LTS for the current CPU architecture and verifies the official SHA-256 checksum. Use `--node` to pin a specific version. An offline archive contains the Linux runtime and tools for the same CPU architecture. A plugin archive also includes Profile dependencies and their installation metadata. Use a deployment manifest to reinstall dependencies on a different operating system or architecture. Manifests and Linux deployment archives exclude credentials, chat history, and workspace files. Linux downloads use the shell’s `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` settings.
+
+To update the Linux tools, stop DSH and merge the new release’s `portable-tools` directory into the installation directory. `start` reports ROOT, DSH_HOME, Node, pnpm, Web Profile configuration, its lockfile, and store paths before launch. Run `doctor` for full installation and peer dependency diagnostics.
+
+## First deployment on Windows
+
+1. Download the Windows ZIP and extract the entire archive. Open the extracted `DeepSeekHarness` folder and double-click `DSH Portable Setup.lnk`. You can also run `portable-tools\portable.cmd` directly.
 2. Choose a deployment source. Put the manifest JSON and optional `.credentials.zip` in the extracted `DeepSeekHarness` folder to select them by number. Type `B` to open the Windows file picker, or enter a path directly. Press Enter to skip the credential ZIP.
 
    | Option | Deployment source |
@@ -55,6 +95,18 @@ Online deployment, updates, dependency repair that needs downloads, and the 7-Zi
 
 The menu uses Simplified Chinese when Windows uses a Chinese UI language, and English otherwise. Set `DSH_PORTABLE_LANG` to `en` or `zh-CN` before launch to override the default. For garbled text or configuration parsing errors, choose **6** to find the affected file and location or recover user and Web Profile patches from validated backups. [Configuration diagnostics and recovery](root/README-packaging.en.md#configuration-diagnostics-and-recovery)
 
-## Build the tools ZIP
+## Build the release assets
 
-Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build-release-zip.ps1` from the repository root to create `dist/DSH-Portable-Tools.zip`.
+From the repository root, build the Windows ZIP with Windows PowerShell 5.1. Build the Linux tarball with Python 3 on Linux, WSL2, or Windows.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File launcher/build-release-zip.ps1
+```
+
+```bash
+python3 launcher/build-release-tar.py
+```
+
+The builders write the Windows ZIP and Linux tarball to `dist/`. The GitHub Actions release workflow builds the assets on tagged pushes and attaches them to the matching Release. A manual workflow run builds downloadable workflow artifacts.
+
+To exercise Linux deployment, Web startup, manifest export, and offline package restore, run `bash tests/portable-linux-smoke.sh` on Linux or WSL2 with access to the Node.js and npm download servers.

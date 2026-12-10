@@ -18,10 +18,11 @@ function Write-SmokeFile([string]$Base, [string]$Relative, [string]$Content) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
     [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
 }
-function Invoke-SmokePack([string]$Variant, [string]$Output, [string]$PackageTools = $Tools) {
+function Invoke-SmokePack([string]$Variant, [string]$Output, [string]$PackageTools = $Tools, [string]$InstallRoot) {
     $Command = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PackageTools 'package-portable.ps1'),
         '-Variant',$Variant,'-NonInteractive','-OutputPath',$Output)
     if ($Variant -ne 'Manifest') { $Command += @('-SevenZipPath',$SevenZip) }
+    if ($InstallRoot) { $Command += @('-Root',$InstallRoot) }
     $OutputText = & (Join-Path $PSHOME 'powershell.exe') @Command 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "$Variant package failed (exit $LASTEXITCODE): $OutputText" }
     return $OutputText
@@ -176,7 +177,40 @@ try {
     $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
     if ($Manifest.dshVersion -ne '1.2.3' -or 'lab' -notin $Manifest.profiles.name) { throw 'Manifest-only output omitted the DSH version or the Profile with no packages.' }
     if ([IO.File]::ReadAllText($ManifestPath) -match 'fixture-only-key|gateway\.example\.invalid|mcp\.example\.invalid') { throw 'Private configuration was written into the public JSON manifest.' }
-    Write-Host 'Packaging smoke test passed: private model/MCP settings and credentials restore from the companion ZIP, public archives exclude them, and Manifest writes JSON only.'
+
+    $Release = Join-Path $Run 'separate official tools'
+    Install-PortableToolFiles $ToolSource $Release
+    Write-SmokeFile $Release 'node_modules\yaml\package.json' '{"name":"yaml","main":"index.js"}'
+    Write-SmokeFile $Release 'node_modules\yaml\index.js' 'throw Error("YAML was loaded from the tools tree");'
+    Write-SmokeFile $Fixture 'data\profiles\git\package.json' '{"dependencies":{"demo-git":"github:example/demo#main"}}'
+    $Commit = 'a' * 40
+    Write-SmokeFile $Fixture 'data\profiles\git\pnpm-lock.yaml' @"
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      demo-git:
+        specifier: github:example/demo#main
+        version: https://codeload.github.com/example/demo/tar.gz/$Commit
+"@
+    $ExplicitManifest = Join-Path $Run 'explicit-root.json'
+    $ReleaseTools = Join-Path $Release 'portable-tools'
+    $null = Invoke-SmokePack 'Manifest' $ExplicitManifest $ReleaseTools $Fixture
+    $Manifest = Get-Content -LiteralPath $ExplicitManifest -Raw | ConvertFrom-Json
+    $GitProfile = $Manifest.profiles | Where-Object name -eq 'git'
+    if ($Manifest.dshVersion -ne '1.2.3' -or $GitProfile.dependencies.'demo-git' -ne "https://codeload.github.com/example/demo/tar.gz/$Commit") {
+        throw 'Manifest with an explicit root did not use the installed DSH version and YAML parser.'
+    }
+    $InvalidOutput = Join-Path $Run 'invalid-root.json'
+    try {
+        $ErrorActionPreference = 'Continue'
+        $InvalidLog = & $CompatPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ReleaseTools 'package-portable.ps1') -Variant Manifest -NonInteractive -Root $Release -OutputPath $InvalidOutput 2>&1 | Out-String -Width 4096
+        $InvalidStatus = $LASTEXITCODE
+    } finally { $ErrorActionPreference = 'Stop' }
+    if ($InvalidStatus -eq 0 -or (Test-Path -LiteralPath $InvalidOutput) -or !$InvalidLog.Contains($Release)) {
+        throw "Manifest did not reject the tools-only path as an explicit installation root: $InvalidLog"
+    }
+    Write-Host 'Packaging smoke test passed, including a manifest exported from separate tools with an explicit installation root.'
 } finally {
     if (Test-Path -LiteralPath $Run) { Remove-Item -LiteralPath $Run -Recurse -Force }
 }

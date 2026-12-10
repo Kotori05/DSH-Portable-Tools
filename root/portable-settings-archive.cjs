@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { readUtf8 } = require('./portable-utf8.cjs');
@@ -86,23 +87,52 @@ function selectSettings(yaml, source, validate) {
   return selected;
 }
 
+function disableMissingLegacyOpenAlex(root, settings) {
+  let changed = false;
+  for (const row of settings) {
+    for (const client of row.insert ?? []) {
+      const { transport, serverName, command, args } = client.config;
+      // This older Portable launcher imports a fixed local entry via Node eval.
+      // Identify it without executing or interpreting any archived command.
+      if (client.disabled || client.id !== 'mcp-openalex' || serverName !== 'openalex' || transport !== 'stdio' ||
+          command !== 'node' || !Array.isArray(args) || args[0] !== '-e' || typeof args[1] !== 'string' ||
+          !args[1].includes('openalex-mcp-server') || !args[1].includes('node_modules') || !args[1].includes('pathToFileURL')) continue;
+      const required = [
+        'tools/openalex/node_modules/@cyanheads/openalex-mcp-server/dist/index.js',
+        'skills/openalex-guide/SKILL.md',
+      ];
+      if (required.every(file => fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())) continue;
+      client.disabled = true;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 const [mode, root, ...files] = process.argv.slice(2);
 let current;
 try {
   const yaml = readYamlModule(root);
   const entries = [];
+  let legacyOpenAlexDisabled = false;
   for (const file of files) {
     current = file;
-    const source = readUtf8(path.join(root, file));
-    if (mode === 'validate') JSON.parse(source);
-    const selected = selectSettings(yaml, source, mode === 'validate');
+    const target = path.join(root, file);
+    const source = readUtf8(target);
+    const validate = mode !== 'export';
+    if (validate) JSON.parse(source);
+    const selected = selectSettings(yaml, source, validate);
     if (selected.length && mode === 'export') {
       // JSON is valid YAML and carries no Cordis tags. Keep the snapshot in memory until ZIP creation.
       const bytes = Buffer.from(JSON.stringify(selected, null, 2) + '\n');
       entries.push({ relative: file, encoded: bytes.toString('base64') });
+    } else if (mode === 'prepare-restore' && disableMissingLegacyOpenAlex(root, selected)) {
+      fs.writeFileSync(target, JSON.stringify(selected, null, 2) + '\n');
+      legacyOpenAlexDisabled = true;
     }
   }
   if (mode === 'export') process.stdout.write(JSON.stringify(entries));
+  if (legacyOpenAlexDisabled) process.stdout.write('legacy-openalex-disabled');
 } catch {
   // YAML parser diagnostics can include source text and credentials. Report only the path.
   if (current) process.stdout.write(current);

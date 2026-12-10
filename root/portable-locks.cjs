@@ -3,16 +3,32 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const text = require('./portable-i18n.cjs');
 
-function loadYaml() {
+function loadYaml(runtimeRoot) {
+  const root = runtimeRoot && fs.realpathSync(runtimeRoot);
+  const fromDsh = root ? createRequire(path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')) : require;
+  function resolve(from, id) {
+    const file = from.resolve(id);
+    if (root) {
+      const relative = path.relative(root, fs.realpathSync(file));
+      if (!relative.startsWith(`node_modules${path.sep}`)) {
+        const error = new Error(text('Could not resolve {id} inside the installed DSH runtime.', { id }));
+        error.code = 'MODULE_NOT_FOUND';
+        throw error;
+      }
+    }
+    return file;
+  }
+
+  let yamlFile;
   try {
-    return require('yaml');
+    yamlFile = resolve(fromDsh, 'yaml');
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
-    return createRequire(require.resolve('@deepseek-ai/dsh-plugin-manager/operations'))('yaml');
+    const operations = resolve(fromDsh, '@deepseek-ai/dsh-plugin-manager/operations');
+    yamlFile = resolve(createRequire(operations), 'yaml');
   }
+  return require(yamlFile);
 }
-
-const yaml = loadYaml();
 
 const dependencyFields = ['dependencies', 'optionalDependencies', 'devDependencies'];
 const packageName = /^(?:@[a-z0-9_][a-z0-9_.-]*\/)?[a-z0-9_][a-z0-9_.-]*$/i;
@@ -22,12 +38,13 @@ const publicTarball = /^https:\/\/(?:registry\.npmjs\.org\/(?:@[a-z0-9_.-]+\/)?[
 
 const { readJson, readUtf8 } = require('./portable-utf8.cjs');
 
-function readProfile(dir, lockFile = path.join(dir, 'pnpm-lock.yaml')) {
+function readProfile(dir, lockFile = path.join(dir, 'pnpm-lock.yaml'), runtimeRoot) {
   const manifest = readJson(path.join(dir, 'package.json'));
   const lockExists = fs.existsSync(lockFile);
   let lock;
   let lockProblem;
   if (lockExists) {
+    const yaml = loadYaml(runtimeRoot);
     try {
       lock = yaml.parse(readUtf8(lockFile));
       const importer = lock?.importers?.['.'];
@@ -85,15 +102,21 @@ function checkProfile(dir) {
     }
   }
   let storeDir;
+  let virtualStoreDir;
   try {
-    const metadata = yaml.parse(readUtf8(path.join(modules, '.modules.yaml')));
+    const metadata = loadYaml().parse(readUtf8(path.join(modules, '.modules.yaml')));
     if (typeof metadata?.storeDir === 'string') storeDir = metadata.storeDir;
+    if (metadata && typeof metadata === 'object') {
+      const virtual = metadata.virtualStoreDir || '.pnpm';
+      if (typeof virtual === 'string') virtualStoreDir = path.resolve(modules, virtual);
+    }
   } catch {
     // Older archives omit this file. A malformed file follows the same repair path.
   }
   return {
     hasDependencies: Object.keys(wanted).length + Object.keys(optional).length > 0,
     storeDir,
+    virtualStoreDir,
     lockExists,
     lockUsable: Boolean(lock),
     lockProblem,
@@ -127,8 +150,8 @@ function assertPortablePnpmValue(value) {
   }
 }
 
-function exportProfileLock(dir) {
-  const { manifest, lock } = readProfile(dir);
+function exportProfileLock(dir, runtimeRoot) {
+  const { manifest, lock } = readProfile(dir, undefined, runtimeRoot);
   if (!lock || Object.keys(manifest.devDependencies || {}).length) throw new Error(text('Lockfile does not match the exportable manifest.'));
   assertFields(lock, ['lockfileVersion', 'settings', 'importers', 'packages', 'snapshots']);
   assertFields(lock.settings, ['autoInstallPeers', 'excludeLinksFromLockfile']);
@@ -148,16 +171,37 @@ function exportProfileLock(dir) {
     assertFields(item, ['dependencies', 'optionalDependencies', 'transitivePeerDependencies', 'optional']);
   }
   assertPortablePnpmValue(lock);
-  return yaml.stringify(lock, { lineWidth: 0 });
+  return loadYaml(runtimeRoot).stringify(lock, { lineWidth: 0 });
 }
 
-module.exports = { readProfile, checkProfile };
+function relocateProfileMetadata(stage, profile, destination) {
+  const file = path.join(profile, 'node_modules', '.modules.yaml');
+  if (!fs.existsSync(file)) return;
+  const yaml = loadYaml();
+  const doc = yaml.parseDocument(readUtf8(file));
+  if (doc.errors.length || !yaml.isMap(doc.contents)) throw Error(text('Invalid pnpm modules metadata.'));
+  let changed = false;
+  for (const field of ['storeDir', 'virtualStoreDir']) {
+    const value = doc.get(field);
+    // pnpm normally stores virtualStoreDir relative to node_modules on Linux.
+    if (typeof value !== 'string' || !path.isAbsolute(value)) continue;
+    const relative = path.relative(stage, value);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) {
+      throw Error(text('pnpm recorded a {field} outside deployment staging.', { field }));
+    }
+    doc.set(field, path.join(destination, relative));
+    changed = true;
+  }
+  if (changed) fs.writeFileSync(file, doc.toString());
+}
+
+module.exports = { readProfile, checkProfile, relocateProfileMetadata };
 
 if (require.main === module) {
   try {
-    const [mode, dir] = process.argv.slice(2);
+    const [mode, dir, runtimeRoot] = process.argv.slice(2);
     const result = mode === 'inspect' ? JSON.stringify(checkProfile(dir))
-      : mode === 'export-profile' ? exportProfileLock(dir) : undefined;
+      : mode === 'export-profile' ? exportProfileLock(dir, runtimeRoot) : undefined;
     if (result === undefined) throw new Error(text('Unknown lockfile operation.'));
     // Keep native stdout readable under Windows PowerShell 5.1 legacy code pages.
     const output = mode === 'export-profile' ? result : result.replace(/[^\x00-\x7f]/g, char =>

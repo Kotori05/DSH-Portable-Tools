@@ -61,7 +61,12 @@ function Invoke-PortableSettingsArchive([string]$Root, [string]$Mode, [string[]]
 
 function Assert-PortableCredentialSettings([string]$Root, [object[]]$Entries) {
     $Paths = @(foreach ($Entry in $Entries) { if (Test-PortableSettingsEntry $Entry.Name) { $Entry.Name } })
-    if ($Paths.Count) { Invoke-PortableSettingsArchive $Root 'validate' $Paths | Out-Null }
+    if ($Paths.Count) {
+        $Result = Invoke-PortableSettingsArchive $Root 'prepare-restore' $Paths
+        if ($Result -eq 'legacy-openalex-disabled') {
+            Write-Warning (Get-PortableText 'archive.openalex-disabled' 'Restored the legacy OpenAlex MCP configuration as disabled because its local server or guide is missing. Install the server and guide before enabling it.')
+        }
+    }
 }
 
 function Get-PortableCredentialSources([string]$Root) {

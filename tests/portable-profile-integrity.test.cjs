@@ -232,7 +232,7 @@ test('v17 portable profile integrity with installed DSH parsers and atomic write
     for (const name of ['diagnose-config.cmd', 'diagnose-config.ps1', 'portable-i18n.ps1', 'portable-i18n.cjs', 'portable-utf8.ps1',
       'portable-utf8.cjs', 'portable-layout.ps1', 'portable-integrity.ps1', 'portable-profile-integrity.cjs',
       'start-portable.ps1', 'portable-environment.ps1', 'upgrade-dsh.ps1', 'portable-node-upgrade.ps1',
-      'portable-upgrade-network.ps1', 'repair-pnpm-store.ps1', 'portable-locks.cjs', 'dsh.cmd']) {
+      'portable-upgrade-network.ps1', 'portable-proxy.ps1', 'repair-pnpm-store.ps1', 'portable-locks.cjs', 'dsh.cmd']) {
       fs.copyFileSync(path.join(tools, name), path.join(installedTools, name));
     }
     fs.cpSync(path.join(tools, 'locales'), path.join(installedTools, 'locales'), { recursive: true });

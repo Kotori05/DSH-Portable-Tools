@@ -9,14 +9,14 @@ param(
     [string]$SevenZipDownload = 'Ask',
     [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
     [switch]$NonInteractive,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [ValidateNotNullOrEmpty()][string]$Root
 )
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$Root = [IO.Path]::GetFullPath((Get-PortableInstallRoot $PSScriptRoot)).TrimEnd('\')
 $ListFile = $null
 $TemporaryZip = $null
 $TemporaryCredentials = $null
@@ -173,7 +173,7 @@ function Get-PluginPayload {
         $LockFile = Join-Path $Profile.FullName 'pnpm-lock.yaml'
         if (Test-Path -LiteralPath $LockFile -PathType Leaf) {
             Assert-Unlinked $LockFile
-            $PortableLock = & $Node $LockHelper export-profile $Profile.FullName
+            $PortableLock = & $Node $LockHelper export-profile $Profile.FullName $Root
             if ($LASTEXITCODE -eq 0) {
                 $Metadata[($Relative + '\pnpm-lock.yaml')] = ($PortableLock -join "`n") + "`n"
                 Write-Host (Get-PortableText 'package-portable.18' '[PNPM] Including validated lockfile for {0}.' @(($($Profile.Name))))
@@ -229,6 +229,19 @@ function Write-VerifiedCredentialArchive([string]$Path, [object[]]$Sources) {
 }
 
 try {
+    if ($PSBoundParameters.ContainsKey('Root')) {
+        $InstallDirectory = Get-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue
+        if ($InstallDirectory -isnot [IO.DirectoryInfo] -or
+            !(Test-Path -LiteralPath (Join-Path $InstallDirectory.FullName 'runtime\node\node.exe') -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $InstallDirectory.FullName 'node_modules\@deepseek-ai\dsh\package.json') -PathType Leaf)) {
+            throw (Get-PortableText 'package-portable.invalid-root' 'Root is not an existing Windows Portable DSH installation: {0}' @($Root))
+        }
+        $Root = $InstallDirectory.FullName
+    } else {
+        $Root = Get-PortableInstallRoot $PSScriptRoot
+    }
+    $Root = [IO.Path]::GetFullPath($Root)
+    $RootPrefix = $Root.TrimEnd('\') + '\'
     . (Join-Path $PSScriptRoot 'portable-archives.ps1')
     if (!$Variant) {
         if ($NonInteractive) { throw (Get-PortableText 'package-portable.26' 'Noninteractive packaging requires -Variant Clean, Plugins, or Manifest.') }
@@ -404,7 +417,7 @@ try {
         if ($Item.Attributes -band [IO.FileAttributes]::Directory) {
             foreach ($Child in $Item.EnumerateFileSystemInfos()) { $Queue.Push($Child) }
         } else {
-            $Files.Add($Item.FullName.Substring($Root.Length + 1))
+            $Files.Add($Item.FullName.Substring($RootPrefix.Length))
             $TotalBytes += $Item.Length
         }
     }

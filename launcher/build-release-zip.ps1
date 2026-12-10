@@ -1,13 +1,17 @@
 [CmdletBinding()]
 param(
     [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'root'),
-    [string]$OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\DSH-Portable-Tools.zip'),
-    [string]$FolderName = 'DeepSeekHarness'
+    [string]$OutputPath,
+    [string]$FolderName = 'DeepSeekHarness',
+    [ValidateSet('Windows')][string]$Platform = 'Windows'
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
 if ($FolderName -notmatch '\A[A-Za-z0-9][A-Za-z0-9 _.-]*\z' -or $FolderName.EndsWith('.') -or $FolderName.EndsWith(' ')) { throw 'Invalid folder name.' }
 $ToolsFolderName = 'portable-tools'
+if (!$PSBoundParameters.ContainsKey('OutputPath')) {
+    $OutputPath = Join-Path (Split-Path -Parent $PSScriptRoot) ('dist\DSH-Portable-Tools-' + $Platform.ToLowerInvariant() + '.zip')
+}
 $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $OutputDirectory = [IO.Path]::GetDirectoryName($OutputPath)
 if (Test-Path -LiteralPath $OutputPath) { throw "Release already exists. Choose a new -OutputPath: $OutputPath" }
@@ -20,8 +24,8 @@ $TemporaryZip = $OutputPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
 . (Join-Path $Root 'portable-presentation.ps1')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-function Assert-LocalSource([string]$Relative) {
-    $Path = $Root
+function Assert-LocalSource([string]$SourceRoot, [string]$Relative) {
+    $Path = $SourceRoot
     foreach ($Segment in $Relative.Split('\')) {
         $Path = Join-Path $Path $Segment
         $Item = Get-Item -LiteralPath $Path -Force
@@ -33,7 +37,7 @@ function Assert-LocalSource([string]$Relative) {
 try {
     [void][IO.Directory]::CreateDirectory($ToolsRoot)
     foreach ($Relative in Get-PortableToolFiles) {
-        $Source = Assert-LocalSource $Relative
+        $Source = Assert-LocalSource $Root $Relative
         $Destination = Join-Path $ToolsRoot $Relative
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination))
         [IO.File]::Copy($Source.FullName, $Destination, $false)
