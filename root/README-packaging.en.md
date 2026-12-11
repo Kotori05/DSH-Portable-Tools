@@ -2,7 +2,7 @@
 
 [简体中文](README-packaging.md)
 
-Run `portable.cmd` and choose **3**, or run `portable-tools\package-portable.cmd` from the installation root. Clean packages contain the runtime and tools. Plugin packages also include installed Profile plugins, sanitized manifests, and compatible portable lockfiles when available. Both ZIP variants include the full deployment and packaging tools, the root `portable.cmd` launcher, the setup shortcut, icons, and locales. Manifest-only mode exports a single JSON file without any tools or runtime, and does not require 7-Zip.
+Run `portable.cmd` and choose **3**, or run `portable-tools\package-portable.cmd` from the installation root. Clean packages contain the runtime and tools. Plugin packages also include installed Profile plugins, sanitized manifests, and compatible portable lockfiles when available. Both ZIP variants include the full deployment and packaging tools, the root `portable.cmd` launcher, icons, and locales. The launcher creates the setup shortcut after extraction. Manifest-only mode exports a single JSON file without any tools or runtime, and does not require 7-Zip.
 
 ```powershell
 .\portable-tools\package-portable.cmd -Variant Clean -DryRun
@@ -26,7 +26,7 @@ Keep this ZIP private. The confirmation shows paths only.
 
 ## Deployment
 
-Extract the tools release ZIP and open `DSH Portable Setup.lnk` to enter the deployment menu. In an installed copy, run the root `portable.cmd` and choose **4**. Select a Portable ZIP, an exact DSH version to download, or a JSON deployment manifest. With any mode, you can supply a separate credential ZIP. Put the manifest and `.credentials.zip` beside the setup shortcut to select them by number, or use `B` to browse at either prompt. Press Enter to skip the credential ZIP. At the destination prompt, press Enter to use the extracted tools folder. Use `B` to select another folder or type a path. Deployment accepts an empty folder or a new folder under an existing parent and protects existing installations. After deployment, open `portable.cmd` in the destination folder. For manual ZIP deployment, extract both ZIPs to the same new directory.
+Extract the tools release ZIP and open the root `portable.cmd` to enter the deployment menu and create the setup shortcut. In an installed copy, run the root `portable.cmd` and choose **4**. Select a Portable ZIP, an exact DSH version to download, or a JSON deployment manifest. With any mode, you can supply a separate credential ZIP. Put the manifest and `.credentials.zip` beside the setup shortcut to select them by number, or use `B` to browse at either prompt. Press Enter to skip the credential ZIP. At the destination prompt, press Enter to use the extracted tools folder. Use `B` to select another folder or type a path. Deployment accepts an empty folder or a new folder under an existing parent and protects existing installations. After deployment, open `portable.cmd` in the destination folder. For manual ZIP deployment, extract both ZIPs to the same new directory.
 
 The online installer uses a checksum-verified Windows Node ZIP from Node.js and exact DSH from the public npm registry. With an exact DSH version alone, it selects a Windows Node LTS release. Use `-NodeVersion` to pin a different stable release. An incompatible Node/DSH combination stops deployment before publishing the destination directory.
 

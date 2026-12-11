@@ -104,7 +104,8 @@ try {
         try {
             $Names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($Entry in $Archive.Entries) { [void]$Names.Add($Entry.FullName.Replace('\','/')) }
-            foreach ($Required in @('portable.cmd','DSH Portable Setup.lnk','desktop.ini','portable-tools/.dsh-portable-managed',
+            if ($Names.Contains('DSH Portable Setup.lnk')) { throw 'The runtime ZIP must create the shortcut after extraction.' }
+            foreach ($Required in @('portable.cmd','desktop.ini','portable-tools/.dsh-portable-managed',
                 'portable-tools/portable.cmd','portable-tools/package-portable.ps1','portable-tools/deploy-portable.ps1',
                 'portable-tools/deploy-online.ps1','portable-tools/portable-shortcut.ps1','portable-tools/portable-presentation.ps1',
                 'portable-tools/locales/zh-CN.json','portable-tools/assets/project.ico','portable-tools/assets/setup.ico')) {
@@ -124,7 +125,8 @@ try {
         $Extract = Join-Path $Run "extracted-$Variant"
         [void][IO.Directory]::CreateDirectory($Extract)
         [IO.Compression.ZipFile]::ExtractToDirectory($Output, $Extract)
-        if (!(Test-Path -LiteralPath (Join-Path $Extract 'DSH Portable Setup.lnk') -PathType Leaf)) { throw "$Variant archive did not extract its deployment shortcut." }
+        & (Join-Path $Extract 'portable-tools\portable-shortcut.ps1')
+        if (!(Test-Path -LiteralPath (Join-Path $Extract 'DSH Portable Setup.lnk') -PathType Leaf)) { throw "$Variant archive did not create its deployment shortcut." }
     }
 
     $PrivateZip = Join-Path $Run 'migration.credentials.zip'
@@ -164,7 +166,7 @@ try {
     $null = Invoke-SmokePack 'Clean' $Repack (Join-Path $Deployed 'portable-tools')
     $Archive = [IO.Compression.ZipFile]::OpenRead($Repack)
     try {
-        if (!$Archive.GetEntry('portable-tools/deploy-portable.ps1') -or !$Archive.GetEntry('DSH Portable Setup.lnk')) {
+        if (!$Archive.GetEntry('portable-tools/deploy-portable.ps1') -or !$Archive.GetEntry('portable.cmd') -or $Archive.GetEntry('DSH Portable Setup.lnk')) {
             throw 'Repacking from the extracted ZIP did not preserve the deployment tools.'
         }
     } finally { $Archive.Dispose() }

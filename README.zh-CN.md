@@ -10,7 +10,7 @@
 
 | 发行包 | 平台 | 入口 |
 |---|---|---|
-| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/DSH Portable Setup.lnk` |
+| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/portable.cmd` |
 | `DSH-Portable-Tools-linux.tar.gz` | Linux、WSL2 Ubuntu | `DeepSeekHarness/portable-tools/linux/portable.sh` |
 
 两个发行包分别解压出名为 `DeepSeekHarness` 的文件夹，各自包含对应平台的部署工具。首次在线部署会下载相应平台的 Node.js 和 DSH。从 [GitHub Releases](../../releases/latest) 下载。
@@ -48,7 +48,7 @@ bash "$portable" start --port 3080
 
 ## Windows 首次部署
 
-1. 下载 Windows ZIP，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `DSH Portable Setup.lnk`。也可直接运行里面的 `portable-tools\portable.cmd`。
+1. 下载 Windows ZIP，将整个 ZIP 解压。打开解压得到的 `DeepSeekHarness` 文件夹，双击 `portable.cmd`。它会打开工具菜单，并在当前目录生成带自定义图标的 `DSH Portable Setup.lnk`。
 2. 在部署菜单选择来源。把清单 JSON 和可选的 `.credentials.zip` 放在解压后的 `DeepSeekHarness` 根目录，即可按编号选择。也可输入 `B` 打开 Windows 文件选择窗口，或直接输入路径。密钥 ZIP 可按回车跳过。
 
    | 选项 | 部署来源 |
@@ -62,7 +62,7 @@ bash "$portable" start --port 3080
 
 ## 更新已有安装中的工具
 
-退出 DSH 并关闭便携工具菜单。解压新工具 ZIP，把其中的 `portable-tools` 文件夹合并到现有 DSH 安装根目录，替换同名工具文件。可把 `DSH Portable Setup.lnk` 一并复制到安装根目录。随后从快捷方式或 `portable-tools\portable.cmd` 打开菜单。需要更新 DSH 或插件时，选择 **2**。
+退出 DSH 并关闭便携工具菜单。解压新工具 ZIP，把其中的 `portable-tools` 文件夹合并到现有 DSH 安装根目录，替换同名工具文件。更新后运行一次 `portable-tools\portable.cmd`，会更新原有快捷方式。移动安装目录后，在新位置运行一次 `portable.cmd` 即可重新生成快捷方式。需要更新 DSH 或插件时，选择 **2**。
 
 ## 打包与迁移
 

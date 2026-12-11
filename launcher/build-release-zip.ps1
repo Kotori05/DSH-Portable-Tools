@@ -46,6 +46,7 @@ try {
     $Marker = Join-Path $ToolsRoot '.dsh-portable-managed'
     [IO.File]::WriteAllText($Marker, "DSH portable tooling layout 1`n", [Text.UTF8Encoding]::new($false))
 
+    Write-PortableMenuCommand $StageRoot
     Write-PortablePresentation $StageRoot
 
     $FileStream = [IO.File]::Open($TemporaryZip, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)

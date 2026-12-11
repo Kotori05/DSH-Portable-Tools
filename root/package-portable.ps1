@@ -428,7 +428,7 @@ try {
         $Files.Add($Relative)
         $TotalBytes += [Text.Encoding]::UTF8.GetByteCount($Generated[$Relative])
     }
-    $ExtraToolFiles = @('portable.cmd', 'portable-tools\.dsh-portable-managed', 'DSH Portable Setup.lnk', 'desktop.ini',
+    $ExtraToolFiles = @('portable.cmd', 'portable-tools\.dsh-portable-managed', 'desktop.ini',
         'portable-tools\assets\project.ico', 'portable-tools\assets\setup.ico') + $ToolArchiveFiles
     foreach ($Relative in $ExtraToolFiles) { if (!$Files.Contains($Relative)) { $Files.Add($Relative) } }
     $TotalBytes += [Text.Encoding]::ASCII.GetByteCount((Get-PortableMenuCommand))

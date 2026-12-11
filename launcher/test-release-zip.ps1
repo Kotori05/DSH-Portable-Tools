@@ -23,7 +23,8 @@ try {
         if ($Entries | Where-Object { !$_.FullName.StartsWith('DeepSeekHarness/') }) { throw 'The ZIP must extract into one DeepSeekHarness directory.' }
         if ($Entries | Group-Object FullName | Where-Object { $_.Count -gt 1 }) { throw 'The ZIP contains duplicate entries.' }
         if ($Entries | Where-Object { $_.FullName -match '\.exe$' }) { throw 'The ZIP must not contain executable launchers.' }
-        foreach ($Name in @('DeepSeekHarness/desktop.ini', 'DeepSeekHarness/DSH Portable Setup.lnk',
+        if ($Entries | Where-Object { $_.FullName.EndsWith('.lnk') }) { throw 'The ZIP must create the shortcut after extraction.' }
+        foreach ($Name in @('DeepSeekHarness/desktop.ini', 'DeepSeekHarness/portable.cmd',
             'DeepSeekHarness/portable-tools/portable.cmd', 'DeepSeekHarness/portable-tools/portable-menu.ps1',
             'DeepSeekHarness/portable-tools/assets/project.png', 'DeepSeekHarness/portable-tools/assets/project.ico',
             'DeepSeekHarness/portable-tools/assets/setup.ico', 'DeepSeekHarness/portable-tools/locales/zh-CN.json',
@@ -45,51 +46,42 @@ try {
         $Stream = $DesktopIni.Open()
         try { [void]$Stream.Read($Bytes, 0, $Bytes.Length) } finally { $Stream.Dispose() }
         if ([Text.Encoding]::Unicode.GetString($Bytes) -notmatch 'IconResource=portable-tools\\assets\\project\.ico,0') { throw 'Folder icon configuration is invalid.' }
-        $Link = $Archive.GetEntry('DeepSeekHarness/DSH Portable Setup.lnk')
-        $LinkBytes = New-Object byte[] $Link.Length
-        $Stream = $Link.Open()
-        try { [void]$Stream.Read($LinkBytes, 0, $LinkBytes.Length) } finally { $Stream.Dispose() }
-        $Flags = [BitConverter]::ToUInt32($LinkBytes, 20)
-        if (!($Flags -band 0x08)) { throw 'The shortcut has no relocatable path.' }
-        $LinkAttributes = $Link.ExternalAttributes
-        if ($LinkAttributes -band 0x10) { throw 'The shortcut file has a directory attribute.' }
-        if ([Text.Encoding]::Unicode.GetString($LinkBytes) -match 'portable-tools\\assets\\setup\.ico') {
-            throw 'The initial shortcut must not store a package-relative icon path.'
-        }
     } finally { $Archive.Dispose() }
 
     $Extracted = Join-Path $Run 'repacked'
     [void][IO.Directory]::CreateDirectory($Extracted)
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Extracted)
     $OriginalRoot = Join-Path $Extracted 'DeepSeekHarness'
-    $MovedRoot = Join-Path $Run 'moved\DeepSeekHarness'
+    $MovedRoot = Join-Path $Run 'moved installation\DeepSeekHarness'
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $MovedRoot))
-    [IO.Directory]::Move($OriginalRoot, $MovedRoot)
-    $Shortcut = Join-Path $MovedRoot 'DSH Portable Setup.lnk'
-    $Target = [DshPortableRelease.Shortcut]::ResolveTarget($Shortcut)
-    if ($Target -ine (Join-Path $MovedRoot 'portable-tools\portable.cmd')) { throw "The relocated shortcut resolved to $Target" }
     Push-Location -LiteralPath $Run
+    $PreviousSplash = $env:DSH_PORTABLE_NO_SPLASH
+    $Shell = New-Object -ComObject WScript.Shell
     try {
         $env:DSH_PORTABLE_NO_SPLASH = '1'
         $PausePrompt = ('x' | & $env:ComSpec /d /c pause | Out-String).Trim()
-        $Output = @('0', 'x') | & $Target 2>&1 | Out-String
-        if ($LASTEXITCODE -or $Output -notmatch 'Deploy a Portable ZIP' -or !$Output.Contains($PausePrompt)) {
-            throw "The CMD did not enter its deployment menu and pause before exit: $Output"
-        }
-        $Failure = @('9', 'x') | & $Target 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 1 -or !$Failure.Contains($PausePrompt)) { throw "The CMD failed to pause and preserve its error code: $Failure" }
-        $TargetAfterRepair = [DshPortableRelease.Shortcut]::ResolveTarget($Shortcut)
-        if ($TargetAfterRepair -ine (Join-Path $MovedRoot 'portable-tools\portable.cmd')) { throw "Icon repair made the relocated target invalid: $TargetAfterRepair" }
-        $Shell = New-Object -ComObject WScript.Shell
-        try {
-            $ShortcutObject = $Shell.CreateShortcut($Shortcut)
+        foreach ($InstallRoot in $OriginalRoot, $MovedRoot) {
+            if ($InstallRoot -eq $MovedRoot) { [IO.Directory]::Move($OriginalRoot, $MovedRoot) }
+            $Output = @('0', 'x') | & (Join-Path $InstallRoot 'portable.cmd') 2>&1 | Out-String
+            if ($LASTEXITCODE -or $Output -notmatch 'Deploy a Portable ZIP' -or !$Output.Contains($PausePrompt)) {
+                throw "The root CMD did not enter its deployment menu and pause before exit: $Output"
+            }
+            $Shortcut = Join-Path $InstallRoot 'DSH Portable Setup.lnk'
+            if (!(Test-Path -LiteralPath $Shortcut -PathType Leaf)) { throw "The setup shortcut was not created: $Output" }
+            $Link = $Shell.CreateShortcut($Shortcut)
             try {
-                $ExpectedIcon = (Join-Path $MovedRoot 'portable-tools\assets\setup.ico') + ',0'
-                if ($ShortcutObject.IconLocation -ine $ExpectedIcon) { throw "Shortcut icon was not repaired: $($ShortcutObject.IconLocation)" }
-            } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($ShortcutObject) }
-        } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Shell) }
+                if ($Link.TargetPath -ine (Join-Path $InstallRoot 'portable-tools\portable.cmd') -or $Link.WorkingDirectory -ine $InstallRoot) {
+                    throw "The setup shortcut still points elsewhere: $($Link.TargetPath)`n$Output"
+                }
+                $ExpectedIcon = (Join-Path $InstallRoot 'portable-tools\assets\setup.ico') + ',0'
+                if ($Link.IconLocation -ine $ExpectedIcon) { throw "The setup shortcut icon is incorrect: $($Link.IconLocation)" }
+            } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Link) }
+        }
+        $Failure = @('9', 'x') | & (Join-Path $MovedRoot 'portable.cmd') 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 1 -or !$Failure.Contains($PausePrompt)) { throw "The CMD failed to pause and preserve its error code: $Failure" }
     } finally {
-        Remove-Item Env:\DSH_PORTABLE_NO_SPLASH
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Shell)
+        $env:DSH_PORTABLE_NO_SPLASH = $PreviousSplash
         Pop-Location
     }
     Write-Host "Portable ZIP test passed: $Zip"

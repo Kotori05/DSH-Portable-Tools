@@ -41,7 +41,7 @@ DeepSeekHarness-portable-0.2.1-rc.4-20261110-120000-plugins.zip
 
 使用允许列表，只收录：
 
-- 根目录的 `portable.cmd`、部署快捷方式和文件夹图标配置。
+- 根目录的 `portable.cmd` 和文件夹图标配置。解压后首次运行 `portable.cmd` 会创建部署快捷方式。
 - `portable-tools` 中的部署、打包、启动、诊断、修复和更新脚本，以及配套语言文件、图片、图标和文档。解压后可直接使用这些工具再次部署或打包，不必另下载工具发行包。
 - `package.json` 和存在时的 `package-lock.json`。
 - `node_modules`：已安装的 DSH、pnpm 和运行依赖。
@@ -82,7 +82,7 @@ Web Profile 的文件按用途迁移：
 
 ## 部署与解压使用
 
-在目标机解压工具发行 ZIP，双击 `DSH Portable Setup.lnk` 即进入部署菜单。已有安装可运行根目录的 `portable.cmd` 并选择 **4**。**1** 从主 ZIP 解包，**2** 从公网下载并安装指定 DSH 版本，**3** 按 JSON 清单部署。把清单 JSON 和可选的 `.credentials.zip` 放在解压后的工具根目录，即可按编号选择，也可输入 `B` 打开 Windows 文件选择窗口或直接输入路径。密钥 ZIP 可按回车跳过。到目标目录这一步，按回车可使用解压后的工具根目录，也可输入 `B` 选择空目录或直接填写新路径。已有安装会受到保护。手动部署时，也可以把主 ZIP 和密钥 ZIP 依次解压到同一个新目录。部署完成后从目标目录运行 `portable.cmd`，选 **1** 启动 Web，或调用 `portable-tools\dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
+在目标机解压工具发行 ZIP，双击根目录的 `portable.cmd`，即可进入部署菜单并创建快捷方式。已有安装可运行根目录的 `portable.cmd` 并选择 **4**。**1** 从主 ZIP 解包，**2** 从公网下载并安装指定 DSH 版本，**3** 按 JSON 清单部署。把清单 JSON 和可选的 `.credentials.zip` 放在解压后的工具根目录，即可按编号选择，也可输入 `B` 打开 Windows 文件选择窗口或直接输入路径。密钥 ZIP 可按回车跳过。到目标目录这一步，按回车可使用解压后的工具根目录，也可输入 `B` 选择空目录或直接填写新路径。已有安装会受到保护。手动部署时，也可以把主 ZIP 和密钥 ZIP 依次解压到同一个新目录。部署完成后从目标目录运行 `portable.cmd`，选 **1** 启动 Web，或调用 `portable-tools\dsh.cmd --help` 使用 CLI。部署和运行无需预装 Node 或 7-Zip。
 
 在线部署会从 Node.js 下载并校验 Windows ZIP，再从公共 npm 注册表安装指定 DSH 版本。默认选择匹配系统架构的 Windows Node LTS，也可传入 `-NodeVersion` 固定稳定版。
 

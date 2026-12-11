@@ -541,7 +541,10 @@ function Initialize-UpgradeProfile([switch]$CheckOnly, [string]$CompatibilityPla
     return $Recovered
 }
 
+$PreviousConsoleEncoding = [Console]::OutputEncoding
 try {
+    # Node, npm and pnpm emit UTF-8 even when Windows PowerShell uses a legacy code page.
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     if ($PluginsOnly -and ($SkipPlugins -or $Version -or $NodeVersion -or $NodeZip -or $ReinstallCore)) {
         throw (Get-PortableText 'upgrade-dsh.20' '-PluginsOnly uses the installed core and cannot be combined with -SkipPlugins, -Version, -NodeVersion, -NodeZip or -ReinstallCore.')
     }
@@ -1625,6 +1628,7 @@ finally {
         try { Stop-Transcript | Out-Null } catch {}
     }
     if ($RootLocationPushed) { Pop-Location }
+    [Console]::OutputEncoding = $PreviousConsoleEncoding
 }
 
 if ($ExitCode -ne 0 -or $PluginUpdateFailed) {

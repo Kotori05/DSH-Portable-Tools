@@ -10,7 +10,7 @@ Tools for deploying, starting, updating, and packaging a portable DeepSeek Harne
 
 | Asset | Platform | Entry point |
 |---|---|---|
-| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/DSH Portable Setup.lnk` |
+| `DSH-Portable-Tools-windows.zip` | Windows | `DeepSeekHarness/portable.cmd` |
 | `DSH-Portable-Tools-linux.tar.gz` | Linux and WSL2 Ubuntu | `DeepSeekHarness/portable-tools/linux/portable.sh` |
 
 Each archive extracts to its own `DeepSeekHarness` folder and contains deployment tools. The first online deployment downloads Node.js and DSH for the current platform. [GitHub Releases](../../releases/latest)
@@ -48,7 +48,7 @@ To update the Linux tools, stop DSH and merge the new release’s `portable-tool
 
 ## First deployment on Windows
 
-1. Download the Windows ZIP and extract the entire archive. Open the extracted `DeepSeekHarness` folder and double-click `DSH Portable Setup.lnk`. You can also run `portable-tools\portable.cmd` directly.
+1. Download the Windows ZIP and extract the entire archive. Open the extracted `DeepSeekHarness` folder and double-click `portable.cmd`. It opens the tools menu and creates `DSH Portable Setup.lnk` with the bundled icon at the current location.
 2. Choose a deployment source. Put the manifest JSON and optional `.credentials.zip` in the extracted `DeepSeekHarness` folder to select them by number. Type `B` to open the Windows file picker, or enter a path directly. Press Enter to skip the credential ZIP.
 
    | Option | Deployment source |
@@ -62,7 +62,7 @@ To update the Linux tools, stop DSH and merge the new release’s `portable-tool
 
 ## Update the tools on an existing installation
 
-Close DSH and its portable tools menu. Extract the new tools ZIP, then merge its `portable-tools` folder into the existing DSH installation root and replace matching tool files. You can also copy `DSH Portable Setup.lnk` to the installation root. Reopen the menu with the shortcut or `portable-tools\portable.cmd`. Choose **2** when you want to update DSH or its Profile plugins.
+Close DSH and its portable tools menu. Extract the new tools ZIP, then merge its `portable-tools` folder into the existing DSH installation root and replace matching tool files. Reopen the menu with `portable-tools\portable.cmd` once to refresh the existing shortcut. If you move the installation, run `portable.cmd` once from the new location to regenerate it. Choose **2** when you want to update DSH or its Profile plugins.
 
 ## Package or move an installation
 
