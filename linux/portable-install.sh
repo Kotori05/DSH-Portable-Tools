@@ -3,7 +3,7 @@
 portable_copy_tools() {
   local dest=$1/portable-tools shared
   local scripts=(portable.sh portable-common.sh portable-install.sh portable-manifest.cjs portable-archive.py portable-menu.sh portable-web.py)
-  local helpers=(export-portable-manifest.cjs portable-locks.cjs portable-utf8.cjs portable-i18n.cjs)
+  local helpers=(export-portable-manifest.cjs portable-locks.cjs portable-utf8.cjs portable-i18n.cjs portable-extensions.cjs portable-settings-archive.cjs)
   shared="$portable_tools/.."
   [[ -f $shared/export-portable-manifest.cjs ]] || shared="$shared/root"
   mkdir -p -- "$dest/linux"
@@ -126,11 +126,13 @@ def prepare(source, destination):
     if not source.is_file() or source.stat().st_size > 1024 * 1024:
         raise ValueError('Select a deployment manifest no larger than 1 MiB.')
     manifest = json.loads(source.read_text(encoding='utf-8-sig'))
-    if (not fields(manifest, 'schemaVersion dshVersion nodeVersion profiles')
-            or type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != 1
+    schema = manifest.get('schemaVersion') if isinstance(manifest, dict) else None
+    expected_fields = 'schemaVersion dshVersion nodeVersion profiles' + (' extensions' if schema == 2 else '')
+    if (type(schema) is not int or schema not in (1, 2) or not fields(manifest, expected_fields)
+            or (schema == 2 and (not isinstance(manifest['extensions'], list) or len(manifest['extensions']) > 32))
             or not matches(version, manifest['dshVersion']) or not matches(node_version, manifest['nodeVersion'])
             or not isinstance(manifest['profiles'], list) or len(manifest['profiles']) > 64):
-        raise ValueError('Expected deployment manifest schema version 1, exact DSH and Node.js versions, and Profiles.')
+        raise ValueError('Expected deployment manifest schema version 1 or 2, exact DSH and Node.js versions, and Profiles.')
     seen = set()
     for profile in manifest['profiles']:
         if not fields(profile, 'name dependencies bundles'):
@@ -287,7 +289,7 @@ portable_install_profiles() (
 )
 
 portable_deploy() (
-  local destination=${1-} version= node_version= node_source= manifest= arch parent stage manifest_versions install_log=
+  local destination=${1-} version= node_version= node_source= manifest= credentials= arch parent stage manifest_versions install_log=
   [[ -n $destination && $destination != --* ]] || portable_fail 'Deploy requires a destination. See portable.sh help.'
   shift
   while (( $# )); do
@@ -297,6 +299,7 @@ portable_deploy() (
       --node) node_version=$2 ;;
       --node-dir) node_source=$2 ;;
       --manifest) manifest=$2 ;;
+      --credentials) credentials=$2 ;;
       *) portable_fail "Unknown deploy option: $1" ;;
     esac
     shift 2
@@ -350,8 +353,21 @@ portable_deploy() (
     mv -T -- "$stage/.node-download/runtime" "$stage/runtime"
     rm -rf -- "$stage/.node-download"
   fi
+  local node="$stage/runtime/node/bin/node" extensions="$stage/portable-tools/portable-extensions.cjs" status
+  if [[ -n $manifest ]]; then "$node" "$extensions" validate "$manifest"; fi
   portable_install_core "$stage" "$stage/runtime/node" "$version"
-  if [[ -n $manifest ]]; then portable_install_profiles "$stage" "$destination"; fi
+  if [[ -n $manifest ]]; then
+    portable_install_profiles "$stage" "$destination"
+    "$node" "$extensions" install "$stage" "$manifest" || {
+      status=$?
+      if (( status != 2 )); then exit "$status"; fi
+      portable_install_phase 'One or more extensions need attention. Run portable.sh doctor after deployment.'
+    }
+  fi
+  if [[ -n $credentials ]]; then
+    portable_require python3
+    python3 "$portable_tools/portable-archive.py" restore-credentials "$credentials" "$stage"
+  fi
   rm -rf -- "$stage/.install"
   # Renaming the staging tree refuses to replace a nonempty destination.
   portable_install_phase 'Publishing the installation.'
@@ -411,6 +427,11 @@ portable_update() (
   portable_install_core "$stage" "$node_dir" "$version"
   portable_install_command "$node_dir/bin/node" 'Checking compatibility with installed Profiles.' \
     "$node_dir/bin/node" "$portable_tools/portable-manifest.cjs" check-profile-compatibility "$stage" "$portable_root"
+  local extensions="$portable_tools/../portable-extensions.cjs"
+  if [[ -f $extensions ]]; then
+    "$node_dir/bin/node" "$extensions" doctor "$portable_root" ||
+      portable_install_phase 'Extension checks need attention. Run portable.sh doctor after updating.'
+  fi
   portable_install_phase 'Publishing the updated runtime.'
   mkdir -p -- "$portable_root/backup"
   backup=$(mktemp -d -- "$portable_root/backup/core-previous.XXXXXXXX")

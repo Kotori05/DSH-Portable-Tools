@@ -28,6 +28,7 @@ try {
             'DeepSeekHarness/portable-tools/portable.cmd', 'DeepSeekHarness/portable-tools/portable-menu.ps1',
             'DeepSeekHarness/portable-tools/assets/project.png', 'DeepSeekHarness/portable-tools/assets/project.ico',
             'DeepSeekHarness/portable-tools/assets/setup.ico', 'DeepSeekHarness/portable-tools/locales/zh-CN.json',
+            'DeepSeekHarness/portable-tools/Test-DshWorkspace.ps1', 'DeepSeekHarness/portable-tools/portable-extensions.cjs',
             'DeepSeekHarness/portable-tools/.dsh-portable-managed')) {
             if (!$Entries.FullName.Contains($Name)) { throw "Missing archive entry $Name" }
         }

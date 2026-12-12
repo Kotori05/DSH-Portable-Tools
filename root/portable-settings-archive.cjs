@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { readUtf8 } = require('./portable-utf8.cjs');
+const { extensionIssue, registered } = require('./portable-extensions.cjs');
 
 const supportedIds = new Set(['llm-deepseek', 'llm-pi-ai', 'agent-default-model', 'mcp-manager']);
 const patchFields = new Set(['id', 'config', 'disabled']);
@@ -109,12 +110,63 @@ function disableMissingLegacyOpenAlex(root, settings) {
   return changed;
 }
 
+function prepareExtensionBindings(root, settings) {
+  const extensions = registered(root);
+  const bindings = new Map(extensions.flatMap(extension => {
+    const binding = { extension, issue: extensionIssue(root, extension) };
+    return extension.mcpServers.map(name => [name, binding]);
+  }));
+  let disabled = false;
+  let changed = false;
+  function prepare(config, binding, disable, managedByDsh = false) {
+    if (config?.transport !== 'stdio') return;
+    const args = config.args;
+    const managed = config.command === 'node' && Array.isArray(args) &&
+      args[0] === 'portable-tools/portable-extensions.cjs' && args[1] === 'run-local';
+    if (!binding && managed) {
+      const extension = extensions.find(item => item.id === args[2]);
+      binding = { extension, issue: extension ? extensionIssue(root, extension) : 'extension is not registered' };
+    }
+    if (!binding) return;
+    if (binding.issue) {
+      disable();
+      changed = disabled = true;
+      return;
+    }
+    const { extension } = binding;
+    // Only migrate the legacy OpenAlex launcher this repository previously generated.
+    if (extension.id === 'openalex' && extension.package === '@cyanheads/openalex-mcp-server' &&
+        config.command === 'node' && Array.isArray(args) && args.length === 2 && args[0] === '-e' &&
+        typeof args[1] === 'string' && args[1].includes('pathToFileURL') && args[1].includes('openalex-mcp-server')) {
+      config.args = ['portable-tools/portable-extensions.cjs', 'run-local', extension.id];
+      config.cwd = '${credential:DSH_PORTABLE_ROOT}';
+      if (!managedByDsh) config.expandTemplates = true;
+      changed = true;
+    }
+  }
+  for (const row of settings) {
+    for (const client of row.insert ?? []) {
+      if (client.disabled) continue;
+      prepare(client.config, bindings.get(client.id) ?? bindings.get(client.config.serverName), () => { client.disabled = true; });
+    }
+    if (row.id === 'mcp-manager' && row.config?.servers && typeof row.config.servers === 'object') {
+      for (const [name, config] of Object.entries(row.config.servers)) {
+        if (config?.enabled !== false) prepare(config, bindings.get(name), () => { config.enabled = false; }, true);
+      }
+    }
+  }
+  return { changed, disabled };
+}
+
+module.exports = { prepareExtensionBindings };
+if (require.main === module) {
 const [mode, root, ...files] = process.argv.slice(2);
 let current;
 try {
   const yaml = readYamlModule(root);
   const entries = [];
   let legacyOpenAlexDisabled = false;
+  let extensionsDisabled = false;
   for (const file of files) {
     current = file;
     const target = path.join(root, file);
@@ -126,15 +178,20 @@ try {
       // JSON is valid YAML and carries no Cordis tags. Keep the snapshot in memory until ZIP creation.
       const bytes = Buffer.from(JSON.stringify(selected, null, 2) + '\n');
       entries.push({ relative: file, encoded: bytes.toString('base64') });
-    } else if (mode === 'prepare-restore' && disableMissingLegacyOpenAlex(root, selected)) {
-      fs.writeFileSync(target, JSON.stringify(selected, null, 2) + '\n');
-      legacyOpenAlexDisabled = true;
+    } else if (mode === 'prepare-restore') {
+      const bindings = prepareExtensionBindings(root, selected);
+      const legacyDisabled = disableMissingLegacyOpenAlex(root, selected);
+      if (bindings.changed || legacyDisabled) fs.writeFileSync(target, JSON.stringify(selected, null, 2) + '\n');
+      legacyOpenAlexDisabled ||= legacyDisabled;
+      extensionsDisabled ||= bindings.disabled;
     }
   }
   if (mode === 'export') process.stdout.write(JSON.stringify(entries));
-  if (legacyOpenAlexDisabled) process.stdout.write('legacy-openalex-disabled');
+  if (legacyOpenAlexDisabled) console.log('legacy-openalex-disabled');
+  if (extensionsDisabled) console.log('portable-extensions-disabled');
 } catch {
   // YAML parser diagnostics can include source text and credentials. Report only the path.
   if (current) process.stdout.write(current);
   process.exitCode = 1;
+}
 }

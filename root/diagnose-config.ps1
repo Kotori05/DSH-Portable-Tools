@@ -31,6 +31,10 @@ try {
         $Arguments = if ($Action -eq 'List' -and $Scope) { @($Scope) } else { @() }
         $Result = Invoke-PortableIntegrity $Root $Action.ToLowerInvariant() $Arguments
         Show-PortableIntegrity $Result
+        if ($Action -eq 'Check') {
+            & (Join-Path $Root 'runtime\node\node.exe') (Join-Path $PSScriptRoot 'portable-extensions.cjs') doctor $Root
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
         if ($Action -eq 'List' -and $Result.ok -and !$Result.files.Count) {
             Write-Host (Get-PortableText 'integrity.no-backups' 'No verified patch backups were found.')
         }

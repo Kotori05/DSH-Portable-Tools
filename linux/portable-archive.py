@@ -2,6 +2,7 @@
 """Create and restore Linux DSH Portable offline installations."""
 
 import argparse
+import base64
 import ctypes
 import gzip
 import hashlib
@@ -17,7 +18,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 import zlib
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
@@ -40,9 +43,10 @@ TOOLS = {
     "portable-tools/linux/portable-archive.py",
 }
 # Layout 1 archives made before the interactive menu remain restorable.
-OPTIONAL_TOOLS = {
-    "portable-tools/linux/portable-menu.sh",
-    "portable-tools/linux/portable-web.py",
+INTERACTIVE_TOOLS = {"portable-tools/linux/portable-menu.sh", "portable-tools/linux/portable-web.py"}
+OPTIONAL_TOOLS = INTERACTIVE_TOOLS | {
+    "portable-tools/portable-extensions.cjs",
+    "portable-tools/portable-settings-archive.cjs",
 }
 FIXED_FILES = TOOLS | {METADATA, "package.json", "package-lock.json", NODE}
 FIXED_DIRECTORIES = {"portable-tools", "portable-tools/linux", "runtime", "runtime/node", "node_modules"}
@@ -68,6 +72,12 @@ PRIVATE_NAME = re.compile(
     r"id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.+\.(?:pem|key|pfx|p12|ppk|log)", re.I
 )
 PNPM_STATE = {".modules.yaml", ".pnpm-workspace-state-v1.json"}
+CREDENTIAL_FILES = (".env", "data/.env", "data/.credentials.yaml")
+CREDENTIAL_LOCKS = {".portable.lock", ".portable-web.lock"}
+SETTINGS_FILES = ("data/cordis.patch.yml", "data/.cordis.patch.yml")
+SETTINGS_HELPER = "portable-settings-archive.cjs"
+EXTENSIONS_HELPER = "portable-extensions.cjs"
+WINDOWS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])\s*(?:\.|$)", re.I)
 
 
 class ArchiveError(Exception):
@@ -409,7 +419,7 @@ def write_archive(tar, root, arch, variant):
     for name in sorted(FIXED_DIRECTORIES):
         source_path(root, name, want_directory=True)
     tools = TOOLS | {name for name in OPTIONAL_TOOLS if source_path(root, name, optional=True) is not None}
-    if tools.intersection(OPTIONAL_TOOLS) and not OPTIONAL_TOOLS <= tools:
+    if tools.intersection(INTERACTIVE_TOOLS) and not INTERACTIVE_TOOLS <= tools:
         raise ArchiveError("The interactive Portable tools are incomplete")
     for name in ("package.json", "package-lock.json", NODE, *sorted(tools)):
         source_path(root, name)
@@ -573,13 +583,340 @@ def package(install_root, output, with_plugins):
     print(f"Portable archive created at {target}")
 
 
-def restore(archive, destination):
+def credential_parts(name):
+    parts = tuple(name.split("/"))
+    for part in parts:
+        if (not part or part.endswith((".", " ")) or WINDOWS_DEVICE.match(part) or
+                any(ord(char) < 32 or ord(char) == 127 or char in '<>:"|?*\\' or
+                    0xD800 <= ord(char) <= 0xDFFF for char in part)):
+            raise ArchiveError(f"Invalid credential path: {name!r}")
+    return parts
+
+
+def settings_entry(parts):
+    return ("/".join(parts) in SETTINGS_FILES or
+            len(parts) == 4 and parts[:2] == ("data", "profiles") and
+            PROFILE_NAME.fullmatch(parts[2]) and parts[3] == "cordis.patch.yml")
+
+
+def allowed_credential(parts, directory):
+    if parts[0] == "config":
+        return ((directory or len(parts) > 1) and
+                (len(parts) == 1 or parts[1].casefold() not in CREDENTIAL_LOCKS))
+    if directory:
+        return (parts in (("data",), ("data", "profiles")) or
+                settings_entry((*parts, "cordis.patch.yml")))
+    return "/".join(parts) in CREDENTIAL_FILES or settings_entry(parts)
+
+
+def register_credential(layout, parts, directory):
+    for count in range(1, len(parts) + 1):
+        prefix = parts[:count]
+        key = tuple(part.casefold() for part in prefix)
+        item = (prefix, count < len(parts) or directory)
+        if layout.setdefault(key, item) != item:
+            raise ArchiveError(f"Conflicting credential path: {'/'.join(parts)!r}")
+
+
+@contextmanager
+def credential_directory(path, parent=None):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def credential_parent(root, parts):
+    with ExitStack() as stack:
+        descriptor = root
+        for part in parts:
+            descriptor = stack.enter_context(credential_directory(part, descriptor))
+        yield descriptor
+
+
+@contextmanager
+def credential_root(path):
+    absolute = Path(os.path.abspath(path))
+    with credential_directory(absolute.anchor) as anchor:
+        with credential_parent(anchor, absolute.parts[1:]) as descriptor:
+            yield absolute, descriptor
+
+
+def credential_stat(parent, name):
+    try:
+        return os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def linked_credential(details):
+    return (stat.S_ISLNK(details.st_mode) or
+            getattr(details, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def regular_credential(details):
+    return stat.S_ISREG(details.st_mode) and not linked_credential(details) and details.st_nlink == 1
+
+
+@contextmanager
+def read_credential(parent, name):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not regular_credential(os.fstat(stream.fileno())):
+            raise ArchiveError(f"Linked or special credential file: {name!r}")
+        yield stream
+
+
+def credential_sources(root):
+    files = []
+    settings = []
+    layout = {}
+
+    def add_file(parent, parts, output, details=None):
+        if details is None:
+            details = credential_stat(parent, parts[-1])
+        if details is not None:
+            name = "/".join(parts)
+            credential_parts(name)
+            if not regular_credential(details):
+                raise ArchiveError(f"Linked or special credential file: {name!r}")
+            register_credential(layout, parts, False)
+            output.append(parts)
+
+    def walk_config(parent, parts):
+        for name in sorted(os.listdir(parent)):
+            if len(parts) == 1 and name.casefold() in CREDENTIAL_LOCKS:
+                continue
+            path = (*parts, name)
+            credential_parts("/".join(path))
+            details = credential_stat(parent, name)
+            if details is None:
+                raise ArchiveError(f"Credential source disappeared: {'/'.join(path)!r}")
+            if stat.S_ISDIR(details.st_mode) and not linked_credential(details):
+                register_credential(layout, path, True)
+                with credential_directory(name, parent) as directory:
+                    walk_config(directory, path)
+            else:
+                add_file(parent, path, files, details)
+
+    add_file(root, (".env",), files)
+    if credential_stat(root, "config") is not None:
+        with credential_directory("config", root) as directory:
+            walk_config(directory, ("config",))
+    if credential_stat(root, "data") is not None:
+        with credential_directory("data", root) as data:
+            for name in CREDENTIAL_FILES[1:]:
+                add_file(data, tuple(name.split("/")), files)
+            for name in SETTINGS_FILES:
+                add_file(data, tuple(name.split("/")), settings)
+            if credential_stat(data, "profiles") is not None:
+                with credential_directory("profiles", data) as profiles:
+                    for name in sorted(os.listdir(profiles)):
+                        if not PROFILE_NAME.fullmatch(name):
+                            continue
+                        details = credential_stat(profiles, name)
+                        if details is None:
+                            continue
+                        if linked_credential(details):
+                            raise ArchiveError(f"Linked profile directory: {name!r}")
+                        if stat.S_ISDIR(details.st_mode):
+                            with credential_directory(name, profiles) as profile:
+                                add_file(profile, ("data", "profiles", name, "cordis.patch.yml"), settings)
+    return sorted(files), sorted(settings)
+
+
+def local_portable_helper(name):
+    tool_root = Path(__file__).resolve().parents[1]
+    for candidate in (tool_root / name, tool_root / "root" / name):
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def settings_archive(root, mode, files):
+    helper = local_portable_helper(SETTINGS_HELPER) or source_path(root, f"portable-tools/{SETTINGS_HELPER}", optional=True)
+    if helper is None:
+        raise ArchiveError("Portable settings parser is missing")
+    source_path(root, NODE)
+    result = run_local(root, [helper, mode, root, *files], optional=True)
+    if result is None:
+        raise ArchiveError("Could not process model or MCP settings")
+    return result
+
+
+def exported_settings(root, root_fd, settings, temporary):
+    if not settings:
+        return {}
+    # The YAML helper reads verified snapshots while loading YAML from the installation.
+    snapshots = {}
+    for index, parts in enumerate(settings):
+        snapshot = temporary / f"settings-{index}"
+        with credential_parent(root_fd, parts[:-1]) as parent, read_credential(parent, parts[-1]) as source:
+            with snapshot.open("xb") as output:
+                shutil.copyfileobj(source, output)
+        snapshots[os.path.relpath(snapshot, root)] = "/".join(parts)
+    result = json.loads(settings_archive(root, "export", snapshots))
+    if not isinstance(result, list):
+        raise ArchiveError("Invalid Portable settings parser response")
+    exported = {}
+    for entry in result:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("relative"), str) or
+                entry["relative"] not in snapshots or not isinstance(entry.get("encoded"), str)):
+            raise ArchiveError("Invalid Portable settings parser response")
+        name = snapshots.pop(entry["relative"])
+        exported[name] = base64.b64decode(entry["encoded"], validate=True)
+    return exported
+
+
+def credentials(install_root, output):
+    if not output.name.lower().endswith(".zip"):
+        raise ArchiveError("Credential packages must use the .zip extension")
+    with credential_root(install_root) as (root, root_fd), credential_root(output.parent) as (parent, _):
+        target = output_path(parent / output.name)
+        config = root / "config"
+        if config in target.parents:
+            raise ArchiveError("Credential ZIP output cannot be inside config")
+        files, settings = credential_sources(root_fd)
+        with tempfile.TemporaryDirectory(prefix=".dsh-credentials-", dir=parent) as directory:
+            temporary = Path(directory)
+            exported = exported_settings(root, root_fd, settings, temporary)
+            if not files and not exported:
+                raise ArchiveError("No credential files or model or MCP settings found")
+            stage = temporary / "credentials.zip"
+            with zipfile.ZipFile(stage, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as private:
+                stage.chmod(0o600)
+                for parts in files:
+                    entry = zipfile.ZipInfo("/".join(parts))
+                    entry.external_attr = (stat.S_IFREG | 0o600) << 16
+                    entry.compress_type = zipfile.ZIP_DEFLATED
+                    with credential_parent(root_fd, parts[:-1]) as parent_fd:
+                        with read_credential(parent_fd, parts[-1]) as source:
+                            entry.file_size = os.fstat(source.fileno()).st_size
+                            with private.open(entry, "w") as destination:
+                                shutil.copyfileobj(source, destination)
+                for name, data in exported.items():
+                    entry = zipfile.ZipInfo(name)
+                    entry.external_attr = (stat.S_IFREG | 0o600) << 16
+                    private.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+            publish(stage, target)
+    for parts in files:
+        print("/".join(parts))
+    for name in exported:
+        print(name)
+    print(f"Portable credential ZIP created at {target}")
+
+
+def credential_zip_entries(private):
+    layout = {}
+    entries = {}
+    for entry in private.infolist():
+        # .NET ZIP tooling on Windows can store backslash separators.
+        name = entry.orig_filename.replace("\\", "/")
+        directory = name.endswith("/")
+        parts = credential_parts(name[:-1] if directory else name)
+        mode = entry.external_attr >> 16
+        dos_attributes = entry.external_attr & 0xFFFF
+        if (stat.S_IFMT(mode) not in (0, stat.S_IFDIR if directory else stat.S_IFREG) or
+                mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX) or dos_attributes & (0x400 | 0x08) or
+                dos_attributes & 0x10 and not directory or directory and entry.file_size or
+                entry.flag_bits & ~0x80E or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+            raise ArchiveError(f"Unsafe credential ZIP entry: {name!r}")
+        if not allowed_credential(parts, directory):
+            raise ArchiveError(f"Unexpected credential ZIP entry: {name!r}")
+        if parts in entries:
+            raise ArchiveError(f"Duplicate credential ZIP entry: {name!r}")
+        register_credential(layout, parts, directory)
+        entries[parts] = entry
+    return layout.values(), entries
+
+
+def restore_credentials(archive, staged_install_root):
+    with credential_root(staged_install_root) as (root, root_fd), credential_root(archive.parent) as (_, archive_fd):
+        with read_credential(archive_fd, archive.name) as source, zipfile.ZipFile(source) as private:
+            layout, entries = credential_zip_entries(private)
+            created = []
+            settings = []
+            children = {}
+            try:
+                for parts, directory in layout:
+                    prefix, name = parts[:-1], parts[-1]
+                    with credential_parent(root_fd, prefix) as parent:
+                        if prefix not in children:
+                            children[prefix] = {}
+                            for child in os.listdir(parent):
+                                children[prefix].setdefault(child.casefold(), []).append(child)
+                        matches = children[prefix].get(name.casefold())
+                        if matches and matches != [name]:
+                            raise ArchiveError(f"Conflicting destination credential path: {'/'.join(parts)!r}")
+                        if directory:
+                            details = credential_stat(parent, name)
+                            if details is None:
+                                os.mkdir(name, 0o700, dir_fd=parent)
+                                created.append((parts, True))
+                            elif not stat.S_ISDIR(details.st_mode) or linked_credential(details):
+                                raise ArchiveError(f"Invalid destination credential directory: {'/'.join(parts)!r}")
+                            if parts in entries:
+                                # Opening checks local ZIP metadata even for an empty directory entry.
+                                with private.open(entries[parts]) as member:
+                                    member.read(1)
+                        else:
+                            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                                 0o600, dir_fd=parent)
+                            created.append((parts, False))
+                            with os.fdopen(descriptor, "wb") as output, private.open(entries[parts]) as member:
+                                os.fchmod(output.fileno(), 0o600)
+                                shutil.copyfileobj(member, output)
+                            if settings_entry(parts):
+                                settings.append("/".join(parts))
+                if settings:
+                    statuses = settings_archive(root, "prepare-restore", settings).splitlines()
+                    if b"legacy-openalex-disabled" in statuses:
+                        print("Portable: Disabled restored legacy OpenAlex settings because its server or guide is missing.",
+                              file=sys.stderr)
+                    if b"portable-extensions-disabled" in statuses:
+                        print("Portable: Disabled restored local extension settings because required files are missing.",
+                              file=sys.stderr)
+            except (Exception, KeyboardInterrupt):
+                for parts, directory in reversed(created):
+                    with credential_parent(root_fd, parts[:-1]) as parent:
+                        remove = os.rmdir if directory else os.unlink
+                        remove(parts[-1], dir_fd=parent)
+                raise
+
+
+def retain_restore_helpers(stage):
+    for name in (SETTINGS_HELPER, EXTENSIONS_HELPER):
+        source = local_portable_helper(name)
+        target = stage / "portable-tools" / name
+        if source is not None and not target.exists():
+            with source.open("rb") as original, target.open("xb") as output:
+                shutil.copyfileobj(original, output)
+
+
+def restore_extensions(stage, manifest):
+    helper = local_portable_helper(EXTENSIONS_HELPER) or source_path(stage, f"portable-tools/{EXTENSIONS_HELPER}", optional=True)
+    if helper is None:
+        raise ArchiveError("Portable extension installer is missing")
+    env = {key: value for key, value in os.environ.items() if key not in {"NODE_OPTIONS", "NODE_PATH"}}
+    result = subprocess.run([stage / NODE, helper, "install", stage, manifest.absolute()], cwd=stage, env=env, check=False)
+    if result.returncode not in (0, 2):
+        raise ArchiveError("Portable extension installation failed")
+
+
+def restore(archive, destination, credentials_archive=None, extensions_manifest=None):
     arch = linux_arch()
     target = output_path(destination)
     with tempfile.TemporaryDirectory(prefix=".dsh-restore-", dir=target.parent) as temporary:
         stage = Path(temporary) / "installation"
         stage.mkdir()
         extract_archive(archive, stage, arch)
+        retain_restore_helpers(stage)
+        if extensions_manifest is not None:
+            restore_extensions(stage, extensions_manifest)
+        if credentials_archive is not None:
+            restore_credentials(credentials_archive, stage)
         publish(stage, target)
     print(f"Portable installation restored to {target}")
 
@@ -595,17 +932,30 @@ def main():
     package_parser.add_argument("--with-plugins", action="store_true")
     package_parser.add_argument("install_root", type=Path)
     package_parser.add_argument("output", type=Path)
+    credentials_parser = commands.add_parser("credentials", help="export private credentials and model/MCP settings")
+    credentials_parser.add_argument("install_root", type=Path)
+    credentials_parser.add_argument("output", type=Path)
     restore_parser = commands.add_parser("restore", help="restore into a new installation directory")
     restore_parser.add_argument("archive", type=Path)
     restore_parser.add_argument("destination", type=Path)
+    restore_parser.add_argument("--credentials", type=Path)
+    restore_parser.add_argument("--extensions", type=Path)
+    staged_parser = commands.add_parser("restore-credentials", help="restore a private ZIP into a staged installation")
+    staged_parser.add_argument("archive", type=Path)
+    staged_parser.add_argument("staged_install_root", type=Path)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
     try:
         if args.command == "package":
             package(args.install_root, args.output, args.with_plugins)
+        elif args.command == "credentials":
+            credentials(args.install_root, args.output)
+        elif args.command == "restore-credentials":
+            restore_credentials(args.archive, args.staged_install_root)
         else:
-            restore(args.archive, args.destination)
-    except (ArchiveError, OSError, ValueError, EOFError, RuntimeError, tarfile.TarError, zlib.error, subprocess.SubprocessError) as exc:
+            restore(args.archive, args.destination, args.credentials, args.extensions)
+    except (ArchiveError, OSError, ValueError, EOFError, RuntimeError, tarfile.TarError, zipfile.BadZipFile,
+            zlib.error, subprocess.SubprocessError) as exc:
         print(f"Portable: {exc}", file=sys.stderr)
         return 1
     return 0

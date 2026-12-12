@@ -1,4 +1,4 @@
-﻿
+
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
 # Dot-source from portable PowerShell entry points.
 function Get-GitExecutables([string]$Directory) {
@@ -63,6 +63,7 @@ if (result.status !== 0) {
 }
 
 function Set-PortableEnvironment([string]$Root) {
+    $env:DSH_PORTABLE_ROOT = $Root
     $env:DSH_HOME = Join-Path $Root 'data'
     $env:NPM_CONFIG_CACHE = Join-Path $Root 'cache\npm'
     $env:NPM_CONFIG_USERCONFIG = Join-Path $Root 'config\npmrc'

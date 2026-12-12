@@ -22,8 +22,8 @@ function Get-PortableToolFiles {
         'package-portable.cmd', 'package-portable.ps1', 'README-packaging.md', 'README-packaging.en.md',
         'portable.cmd', 'portable-menu.ps1', 'deploy-portable.ps1', 'portable-archives.ps1', 'portable-settings-archive.cjs', 'portable-deployment.ps1', 'portable-deploy-prompt.ps1',
         'portable-i18n.ps1', 'portable-i18n.cjs', 'locales\zh-CN.json', 'locales\zh-CN-node.json',
-        'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs', 'locales\zh-CN-online.json',
-        'diagnose-config.cmd', 'diagnose-config.ps1', 'portable-integrity.ps1', 'portable-profile-integrity.cjs',
+        'deploy-online.ps1', 'portable-manifest.ps1', 'export-portable-manifest.cjs', 'portable-extensions.cjs', 'locales\zh-CN-online.json',
+        'diagnose-config.cmd', 'diagnose-config.ps1', 'Test-DshWorkspace.ps1', 'portable-integrity.ps1', 'portable-profile-integrity.cjs',
         'portable-utf8.cjs', 'portable-utf8.ps1', 'assets\project.png', 'assets\setup.png'
     )
 }

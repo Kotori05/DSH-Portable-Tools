@@ -73,12 +73,31 @@ Web Profile 的文件按用途迁移：
 
 只需要迁移设置时，选择主菜单 **3 → 4** 单独导出 `.credentials.zip`，无需 7-Zip。清单部署时同时选择清单 JSON 和这个 ZIP。
 
-- `data/.credentials.yaml`、`data/.env`、根目录 `.env` 和 `config/npmrc` 保留原始内容。
+- `data/.credentials.yaml`、`data/.env`、根目录 `.env` 和整个 `config/` 下的普通文件逐字节备份，包括 `config/openalex.key`、`config/npmrc`、子目录和隐藏文件。跳过 `config/.portable.lock` 和 `config/.portable-web.lock`，不记录空目录。请检查文件列表，防止带走无关隐私文件。拒绝链接、目录联接、路径冲突和覆盖已有文件。
 - DSH 用户层和各 Profile 的补丁导出内置模型提供商及默认模型设置。模型的 API 地址、协议、模型列表、密钥引用和默认推理强度随对应 Profile 一起恢复。
 - MCP 设置包括 `mcp-manager` 和补丁顶层 `insert` 中直接声明的 `@deepseek-ai/dsh-mcp-client`。支持普通 YAML 数据。`!!js`、YAML 别名、嵌套插入及其他插件条目需另行迁移。stdio 服务的命令、路径和本机程序需在目标机可用。旧版 OpenAlex 本地启动器缺少服务入口或指南文件时，部署会保留其配置并标记为停用。重新安装服务后，可改用便携 Node.js 直接运行服务器的 `dist/index.js`，使服务器从自己的 npm 包加载指南。
 - 「MCP 连接器」市场插件的已配置连接使用「已安装 → 配置备份」导出脱敏 JSON，在目标机重新导入并填写占位符。OAuth 项需重新授权。
 
-**密钥 ZIP 未加密。** 确认画面只显示归档路径。请私下保存和传输这份 ZIP，公开分发时只使用主包和清单。
+**密钥 ZIP 未加密。** 确认画面只显示归档路径。请私下保存和传输这份 ZIP。含扩展的 JSON 会携带所选技能正文，分享前请检查是否含私有内容。只恢复可信来源的包和配置。
+
+## 迁移本地 MCP 和技能
+
+Windows 和 Linux 共用安装根目录的 `portable-extensions.json`。旧 OpenAlex 安装可在源机安装根目录用新版工具执行以下命令。它从 `tools/openalex/package-lock.json` 读取确切版本，登记 `skills/openalex-guide/SKILL.md`，不执行旧配置中的命令。
+
+```powershell
+.\runtime\node\node.exe .\portable-tools\portable-extensions.cjs register-openalex .
+.\runtime\node\node.exe .\portable-tools\portable-extensions.cjs doctor .
+```
+
+其他扩展可按如下结构登记。每个 ID 对应一个 `tools/<id>` npm 项目，使用 npm v3 锁文件、单个直接依赖和带完整性校验的公共 npm 包。`entry` 相对于该 npm 包。`skills` 逐项指定技能文本文件，`mcpServers` 对应客户端 ID 或服务器名，`credentials` 只列引用名。
+
+```json
+{"schemaVersion":1,"extensions":[{"id":"example","package":"@example/server","version":"1.2.3","entry":"dist/index.js","platforms":["win32","linux"],"skills":["skills/example/SKILL.md"],"mcpServers":["example"],"credentials":["EXAMPLE_KEY"]}]}
+```
+
+登记后重新导出部署 JSON 和私密 ZIP。未登记的安装仍导出 v1。v2 清单含锁定依赖和技能文本（每文件最多 128 KiB，整个清单最多 1 MiB）。工具目录不会直接进入运行时主包。用清单部署时会在恢复凭据前运行 `npm ci --ignore-scripts`，需要联网，不支持依赖安装脚本的工具。若使用本地运行时 ZIP，在 `deploy-portable.ps1` 命令加 `-ExtensionManifestPath .\deployment.json`。已有安装可用 `node portable-tools/portable-extensions.cjs install . deployment.json` 补装，须使用便携 Node。遇到不同版本、锁文件或已修改的技能会保留本地文件并报错。升级时检查本机依赖，不自动升级外部包。
+
+已登记的旧 OpenAlex 启动器恢复时改用本机 `node`、参数 `["portable-tools/portable-extensions.cjs","run-local","openalex"]` 和工作目录 `${credential:DSH_PORTABLE_ROOT}`。其他 stdio 服务可按同一方式配置，替换最后一个 ID。直接声明的客户端需启用 `expandTemplates`，通过 `env` 映射 `${credential:EXAMPLE_KEY}`。OpenAlex 另兼容 `config/openalex.key`。恢复时缺少入口或技能的相关连接保留为停用，补装后再手动启用。只恢复自己信任的清单和连接配置。
 
 ## 部署与解压使用
 

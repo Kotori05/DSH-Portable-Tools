@@ -1,14 +1,17 @@
 """Run with python3 tests/portable-archive.test.py on x64 or arm64 Linux."""
 
+import base64
 import importlib.util
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -108,8 +111,11 @@ class PortableArchiveTest(unittest.TestCase):
         with patch.object(archive, "run_local", side_effect=local_command):
             archive.package(self.install, self.input_archive, plugins)
 
-    def restore_cli(self, source, destination):
-        return subprocess.run([sys.executable, SCRIPT, "restore", source, destination], capture_output=True, text=True)
+    def cli(self, *args):
+        return subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True)
+
+    def restore_cli(self, source, destination, *options):
+        return self.cli("restore", source, destination, *options)
 
     def test_clean_round_trip_and_no_overwrite(self):
         self.pack()
@@ -222,6 +228,215 @@ class PortableArchiveTest(unittest.TestCase):
         for label, (metadata, diagnostic) in cases.items():
             with self.subTest(label=label):
                 self.assert_rejected(self.repack(label, metadata_changes=metadata), diagnostic)
+
+    def test_private_zip_cli_round_trip(self):
+        (self.install / "data/profiles/web/cordis.patch.yml").unlink()
+        expected = {
+            ".env": b"root-secret",
+            "data/.env": b"secret\n",
+            "data/.credentials.yaml": b"private-credentials",
+            "config/npmrc": b"registry token\n",
+            "config/nested/deep/token.bin": b"\x00\xffprivate",
+            "config/nested/.portable-web.lock": b"ordinary nested file",
+        }
+        for name, data in expected.items():
+            write(self.install, name, data, executable=True)
+        for lock in archive.CREDENTIAL_LOCKS:
+            (self.install / "config" / lock).symlink_to("missing")
+        private = self.workspace / "private.zip"
+        result = self.cli("credentials", self.install, private)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[:-1], sorted(expected))
+        self.assertNotIn("root-secret", result.stdout + result.stderr)
+        self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+        with zipfile.ZipFile(private) as bundle:
+            self.assertEqual(bundle.namelist(), sorted(expected))
+            for name, data in expected.items():
+                self.assertEqual(bundle.read(name), data)
+        self.assertNotEqual(self.cli("credentials", self.install, private).returncode, 0)
+        self.pack(plugins=True)
+        with tarfile.open(self.input_archive) as public:
+            self.assertTrue(set(expected).isdisjoint(public.getnames()))
+            self.assertNotIn("config", public.getnames())
+        destination = self.workspace / "restored installation"
+        result = self.restore_cli(self.input_archive, destination, "--credentials", private)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, data in expected.items():
+            path = destination / name
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((destination / "config/nested").stat().st_mode), 0o700)
+        for lock in archive.CREDENTIAL_LOCKS:
+            self.assertFalse(os.path.lexists(destination / "config" / lock))
+        self.assertNotEqual(self.cli("restore-credentials", private, destination).returncode, 0)
+        self.assertEqual((destination / ".env").read_bytes(), expected[".env"])
+
+    def test_windows_zip_in_online_stage_and_destination_collisions(self):
+        bundle = self.workspace / "windows.zip"
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as private:
+            for name, value, attributes in ((".env", b"root", 0x20), ("config/", b"", 0x10),
+                                            (r"config\nested\token.txt", b"token", 0x20),
+                                            ("data/.env", b"data", 0x20)):
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 0
+                entry.external_attr = attributes
+                private.writestr(entry, value)
+        destination = self.workspace / "online stage"
+        destination.mkdir()
+        existing = write(destination, "data/.env", b"existing")
+        result = self.cli("restore-credentials", bundle, destination)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(existing.read_bytes(), b"existing")
+        self.assertFalse((destination / ".env").exists())
+        self.assertFalse((destination / "config").exists())
+        existing.unlink()
+        (destination / "Config").mkdir()
+        result = self.cli("restore-credentials", bundle, destination)
+        self.assertIn("Conflicting destination credential path", result.stderr)
+        (destination / "Config").rmdir()
+        (destination / "config").symlink_to(self.install / "config", target_is_directory=True)
+        result = self.cli("restore-credentials", bundle, destination)
+        self.assertIn("Invalid destination credential directory", result.stderr)
+        self.assertFalse((self.install / "config/nested").exists())
+        (destination / "config").unlink()
+        result = self.cli("restore-credentials", bundle, destination)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((destination / "config/nested/token.txt").read_bytes(), b"token")
+        self.assertEqual((destination / "data/.env").read_bytes(), b"data")
+
+    def test_export_rejects_linked_and_case_conflicting_sources(self):
+        config = self.install / "config"
+        bad = config / "bad"
+        private = self.workspace / "private.zip"
+        bad.symlink_to(self.install / "data/.env")
+        result = self.cli("credentials", self.install, private)
+        self.assertIn("Linked or special credential file", result.stderr)
+        bad.unlink()
+        os.link(self.install / "data/.env", bad)
+        result = self.cli("credentials", self.install, private)
+        self.assertIn("Linked or special credential file", result.stderr)
+        bad.unlink()
+        write(self.install, "config/A/first", b"first")
+        write(self.install, "config/a/second", b"second")
+        result = self.cli("credentials", self.install, private)
+        self.assertIn("Conflicting credential path", result.stderr)
+        self.assertFalse(private.exists())
+
+    def test_corrupt_zip_never_publishes_the_offline_install(self):
+        self.pack()
+        private = self.workspace / "corrupt.zip"
+        with zipfile.ZipFile(private, "w") as bundle:
+            bundle.writestr(".env", b"zip-data-that-will-be-corrupted")
+        raw = private.read_bytes().replace(b"zip-data-that-will-be-corrupted", b"bad-data-that-will-be-corrupted", 1)
+        private.write_bytes(raw)
+        destination = self.workspace / "rejected installation"
+        result = self.restore_cli(self.input_archive, destination, "--credentials", private)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("CRC", result.stderr)
+        self.assertFalse(destination.exists())
+        self.assertEqual(list(self.workspace.glob(".dsh-restore-*")), [])
+
+    def test_settings_export_and_prepare_restore_use_shared_helper(self):
+        paths = ["data/cordis.patch.yml", "data/.cordis.patch.yml", "data/profiles/web/cordis.patch.yml"]
+        for name in paths:
+            write(self.install, name, b"source YAML\n")
+        filtered = b'[{"id":"llm-deepseek","config":{"apiKey":"fixture"}}]\n'
+        expected_modes = iter(("export", "prepare-restore", "prepare-restore"))
+
+        def settings_command(root, args, *, optional=False):
+            helper, mode, module_root, *files = args
+            self.assertEqual(helper.name, archive.SETTINGS_HELPER)
+            self.assertEqual(mode, next(expected_modes))
+            self.assertEqual(root, module_root)
+            self.assertTrue(optional)
+            if mode == "export":
+                entries = []
+                for name in files:
+                    self.assertEqual((root / name).read_bytes(), b"source YAML\n")
+                    entries.append({"relative": name, "encoded": base64.b64encode(filtered).decode("ascii")})
+                return json.dumps(entries).encode("ascii")
+            self.assertCountEqual(files, paths)
+            for name in files:
+                self.assertEqual((root / name).read_bytes(), filtered)
+            return None if root.name == "rejected settings" else b""
+
+        private = self.workspace / "settings.zip"
+        with patch.object(archive, "run_local", side_effect=settings_command):
+            archive.credentials(self.install, private)
+            with zipfile.ZipFile(private) as bundle:
+                for name in paths:
+                    self.assertEqual(bundle.read(name), filtered)
+            for location in ("settings stage", "rejected settings"):
+                stage = self.workspace / location
+                write(stage, archive.NODE, b"unused Node fixture")
+                if location == "settings stage":
+                    archive.restore_credentials(private, stage)
+                    self.assertEqual((stage / paths[-1]).read_bytes(), filtered)
+                else:
+                    with self.assertRaisesRegex(archive.ArchiveError, "Could not process model or MCP settings"):
+                        archive.restore_credentials(private, stage)
+                    self.assertEqual({path.name for path in stage.iterdir()}, {"runtime"})
+        self.assertEqual(list(expected_modes), [])
+
+    def test_offline_extensions_are_prepared_before_credentials(self):
+        self.pack()
+        private = self.workspace / "private.zip"
+        manifest = self.workspace / "deployment.json"
+        destination = self.workspace / "extended install"
+        extension_file = "tools/openalex/dist/index.js"
+
+        def install_extensions(stage, selected_manifest):
+            self.assertEqual(selected_manifest, manifest)
+            self.assertFalse(destination.exists())
+            self.assertTrue((stage / "portable-tools" / archive.SETTINGS_HELPER).is_file())
+            write(stage, extension_file, "extension installed\n")
+
+        def apply_credentials(archive_path, stage):
+            self.assertEqual(archive_path, private)
+            self.assertTrue((stage / extension_file).is_file())
+            write(stage, ".env", "credentials restored\n")
+
+        with patch.object(archive, "restore_extensions", side_effect=install_extensions), \
+                patch.object(archive, "restore_credentials", side_effect=apply_credentials):
+            archive.restore(self.input_archive, destination, private, manifest)
+        self.assertTrue((destination / extension_file).is_file())
+        self.assertTrue((destination / ".env").is_file())
+
+
+class CredentialZipValidationTest(unittest.TestCase):
+    def test_rejects_unsafe_metadata_invalid_paths_and_collisions(self):
+        regular = (stat.S_IFREG | 0o600) << 16
+        cases = {
+            "absolute": [("/config/key", regular)],
+            "traversal": [(r"config\..\escape", regular)],
+            "reserved device": [("config/COM1.key", regular)],
+            "alternate stream": [("config/key:stream", regular)],
+            "trailing period": [("config/key.", regular)],
+            "outside policy": [("data/settings.json", regular)],
+            "runtime lock": [("config/.portable-web.lock", regular)],
+            "other runtime lock": [("config/.portable.lock", regular)],
+            "archive link": [(".env", (stat.S_IFLNK | 0o777) << 16)],
+            "FIFO": [(".env", stat.S_IFIFO << 16)],
+            "reparse point": [(".env", 0x400)],
+            "privileged mode": [(".env", (stat.S_IFREG | stat.S_ISUID | 0o600) << 16)],
+            "directory carries data": [("config/", (stat.S_IFDIR | 0o700) << 16)],
+            "normalized duplicate": [("config/key", regular), (r"config\key", regular)],
+            "parent case conflict": [("config/A/key", regular), ("config/a/second", regular)],
+            "file is parent": [("config/a", regular), ("config/a/child", regular)],
+        }
+        if os.sep == "\\":
+            # ZipInfo normalizes host separators before writing the fixture.
+            del cases["normalized duplicate"]
+        for label, members in cases.items():
+            with self.subTest(label=label):
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, "w") as private:
+                    for name, attributes in members:
+                        entry = zipfile.ZipInfo(name)
+                        entry.external_attr = attributes
+                        private.writestr(entry, b"payload")
+                with zipfile.ZipFile(data) as private, self.assertRaises(archive.ArchiveError):
+                    archive.credential_zip_entries(private)
 
 
 if __name__ == "__main__":

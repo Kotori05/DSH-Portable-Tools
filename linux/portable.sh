@@ -12,14 +12,16 @@ DSH Portable Tools for Linux and WSL2 Ubuntu
   portable.sh menu
   portable.sh deploy <destination> --version <DSH version> [--node <Node version>]
   portable.sh deploy <destination> --manifest <deployment JSON>
-    Either deployment mode can copy an existing runtime using --node-dir <directory>.
-  portable.sh restore <archive.tar.gz> <destination>
+    Either deployment mode accepts --node-dir <directory> and --credentials <private.zip>.
+  portable.sh restore <archive.tar.gz> <destination> [--extensions <deployment JSON>] [--credentials <private.zip>]
   portable.sh start [DSH Web options]
   portable.sh dsh [DSH CLI arguments]
   portable.sh doctor
   portable.sh update <DSH version> [--node <Node version>]
   portable.sh manifest > deployment.json
   portable.sh package [--with-plugins] <archive.tar.gz>
+  portable.sh credentials <private.zip>
+  portable.sh extensions <deployment JSON>
 
 Run start, dsh, doctor, update, manifest and package from the installed copy of portable.sh.
 USAGE
@@ -45,7 +47,13 @@ case $command in
     portable_require python3
     exec python3 "$portable_tools/portable-archive.py" restore "$@"
     ;;
-  start|dsh|doctor|manifest|package)
+  extensions)
+    [[ $# == 1 && $1 != --* ]] || portable_fail 'Usage: portable.sh extensions <deployment JSON>'
+    portable_require_install
+    portable_lock_install --exclusive
+    exec "$portable_root/runtime/node/bin/node" "$portable_root/portable-tools/portable-extensions.cjs" install "$portable_root" "$1"
+    ;;
+  start|dsh|doctor|manifest|package|credentials)
     portable_require_install
     portable_lock_install --shared
     portable_launch_env
@@ -85,6 +93,11 @@ case $command in
         [[ $# == 1 && $1 != --* ]] || portable_fail 'Usage: portable.sh package [--with-plugins] <archive.tar.gz>'
         exec python3 "$portable_tools/portable-archive.py" package "$portable_root" "$1"
         ;;
+      credentials)
+        [[ $# == 1 && $1 != --* ]] || portable_fail 'Usage: portable.sh credentials <private.zip>'
+        portable_require python3
+        exec python3 "$portable_tools/portable-archive.py" credentials "$portable_root" "$1"
+        ;;
       doctor)
         [[ $# == 0 ]] || portable_fail 'Usage: portable.sh doctor'
         portable_require python3
@@ -102,6 +115,7 @@ case $command in
         printf 'Environment: %s (%s)\nInstallation: %s\nNode: %s\npnpm: %s\nDSH: %s\n' \
           "$environment" "$architecture" "$portable_root" "$node_version" "$pnpm_version" "$dsh_version"
         "$node" "$portable_tools/portable-manifest.cjs" doctor-profile "$portable_root"
+        "$node" "$portable_root/portable-tools/portable-extensions.cjs" doctor "$portable_root"
         ;;
     esac
     ;;

@@ -201,6 +201,11 @@ function Test-ExcludedName([string]$Name) {
 function Select-PackCredentialSources([string]$CredentialOutput) {
     $Answer = Read-PackChoice (Get-PortableText 'package-portable.37' 'Export credentials and model/MCP settings to a private ZIP? [y/N]') @('y', 'n', 'yes', 'no') 'n'
     if ($Answer -notin 'y', 'yes') { return }
+    $PrivateDirectory = [IO.Path]::GetFullPath((Join-Path $Root 'config')) + '\'
+    if ([IO.Path]::GetFullPath($CredentialOutput).StartsWith($PrivateDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Choose a credential ZIP output outside config.'
+    }
+    $null = Get-PortableUnlinkedItem $CredentialOutput
     $Sources = @(Get-PortableCredentialSources $Root)
     if (!$Sources.Count) {
         Write-Host (Get-PortableText 'package-portable.38' 'No supported credential or settings files were found.')
@@ -306,7 +311,7 @@ try {
         $Stream = [IO.File]::Open($TemporaryManifest, 'CreateNew', 'Write', 'None')
         try {
             try {
-                $Bytes = [Text.Encoding]::UTF8.GetBytes(($Manifest | ConvertTo-Json -Depth 8) + "`n")
+                $Bytes = [Text.Encoding]::UTF8.GetBytes(($Json -join "`n") + "`n")
                 $Stream.Write($Bytes, 0, $Bytes.Length)
             } finally { $Stream.Dispose() }
             [IO.File]::Move($TemporaryManifest, $OutputPath)

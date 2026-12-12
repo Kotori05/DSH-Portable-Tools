@@ -3,6 +3,7 @@ const path = require('node:path');
 const text = require('./portable-i18n.cjs');
 const { readJson: readPortableJson } = require('./portable-utf8.cjs');
 const { readProfile } = require('./portable-locks.cjs');
+const { exportExtensions } = require('./portable-extensions.cjs');
 
 const packageName = /^(?:@[a-z0-9_][a-z0-9_.-]*\/)?[a-z0-9_][a-z0-9_.-]*$/;
 const registrySpec = /^[a-zA-Z0-9.*~^<>=| +_-]+$/;
@@ -75,13 +76,17 @@ function exportManifest(root) {
       profiles.push({ name, dependencies, bundles });
     }
   }
-  return { schemaVersion: 1, dshVersion: core.version, nodeVersion: process.versions.node, profiles };
+  const extensions = exportExtensions(root);
+  return { schemaVersion: extensions.length ? 2 : 1, dshVersion: core.version, nodeVersion: process.versions.node, profiles,
+    ...(extensions.length ? { extensions } : {}) };
 }
 
 try {
   const manifest = exportManifest(process.argv[2]);
-  process.stdout.write(JSON.stringify(manifest).replace(/[^\x00-\x7f]/g, character =>
-    `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`));
+  const json = JSON.stringify(manifest).replace(/[^\x00-\x7f]/g, character =>
+    `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  if (json.length + 1 > 1024 * 1024) throw Error('Deployment manifest exceeds 1 MiB. Select fewer extension skill files.');
+  process.stdout.write(json);
 } catch (error) {
   console.error(`[Portable] ${error.message}`);
   process.exitCode = 1;

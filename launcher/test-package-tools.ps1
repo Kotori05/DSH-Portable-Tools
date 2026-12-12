@@ -18,6 +18,36 @@ function Write-SmokeFile([string]$Base, [string]$Relative, [string]$Content) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
     [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
 }
+function Assert-SmokeRejection([scriptblock]$Action, [string]$Reason, [string]$Message) {
+    try { $null = & $Action }
+    catch {
+        if ($_.Exception.Message -notmatch $Reason) { throw }
+        return
+    }
+    throw $Message
+}
+function Invoke-SmokeZip([string[]]$Names, [scriptblock]$ReadArchive, [int]$Attributes = 0) {
+    $Stream = [IO.MemoryStream]::new()
+    try {
+        $Archive = [IO.Compression.ZipArchive]::new($Stream, 'Create', $true)
+        try {
+            foreach ($Name in $Names) {
+                $Entry = $Archive.CreateEntry($Name)
+                $Entry.ExternalAttributes = $Attributes
+                $Entry.Open().Dispose()
+            }
+        } finally { $Archive.Dispose() }
+        $Stream.Position = 0
+        $Archive = [IO.Compression.ZipArchive]::new($Stream, 'Read', $true)
+        try { & $ReadArchive $Archive }
+        finally { $Archive.Dispose() }
+    } finally { $Stream.Dispose() }
+}
+function Invoke-SmokeCredentialPack([string]$Output, [string]$Confirmation, [string]$InstallRoot = $Fixture) {
+    $Log = @('4','y',$Confirmation) | & $CompatPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'package-portable.ps1') -Root $InstallRoot -OutputPath $Output 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Credential packaging failed: $Log" }
+    return $Log
+}
 function Invoke-SmokePack([string]$Variant, [string]$Output, [string]$PackageTools = $Tools, [string]$InstallRoot) {
     $Command = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PackageTools 'package-portable.ps1'),
         '-Variant',$Variant,'-NonInteractive','-OutputPath',$Output)
@@ -47,7 +77,22 @@ try {
     $Yaml = & $RealNode -p 'require.resolve(`yaml/package.json`, { paths: [process.env.DSH_INSTALL_DIR] })'
     if ($LASTEXITCODE) { throw 'Could not resolve the installed DSH YAML dependency for this test.' }
     Copy-Item -LiteralPath ([IO.Path]::GetDirectoryName($Yaml)) -Destination (Join-Path $Fixture 'node_modules\yaml') -Recurse
+    Write-SmokeFile $Fixture '.env' 'SMOKE_KEY=fixture-only-root-env'
+    Write-SmokeFile $Fixture 'data\.env' 'SMOKE_KEY=fixture-only-data-env'
     Write-SmokeFile $Fixture 'data\.credentials.yaml' "keys:`n  TEST_GATEWAY_KEY: fixture-only-key`n"
+    Write-SmokeFile $Fixture 'data\other-state.json' '{"secret":"fixture-only-data-sibling"}'
+    Write-SmokeFile $Fixture '.env.local' 'SMOKE_KEY=fixture-only-root-sibling'
+    Write-SmokeFile $Fixture 'config\npmrc' '//example.invalid/:_authToken=fixture-only-config'
+    Write-SmokeFile $Fixture 'config\openalex.key' 'fixture-only-legacy-key'
+    Write-SmokeFile $Fixture 'config\.mcp\oauth\grants.json' '{"token":"fixture-only-grant"}'
+    Write-SmokeFile $Fixture 'config\.portable-web.lock' 'fixture-only-runtime-lock'
+    [void][IO.Directory]::CreateDirectory((Join-Path $Fixture 'config\empty\subdirectory'))
+    $BinaryConfig = "config\state cache\$([char]0x6D4B)$([char]0x8BD5).bin"
+    [void][IO.Directory]::CreateDirectory((Join-Path $Fixture 'config\state cache'))
+    [IO.File]::WriteAllBytes((Join-Path $Fixture $BinaryConfig), [byte[]]@(0,255,254,128,13,10,0,26,127,1))
+    $RawCredentialFiles = @('.env', 'data/.env', 'data/.credentials.yaml', 'config/npmrc', 'config/openalex.key',
+        'config/.mcp/oauth/grants.json', $BinaryConfig.Replace('\', '/'))
+    $PrivateFiles = $RawCredentialFiles + @('data/cordis.patch.yml', 'data/profiles/web/cordis.patch.yml')
     Write-SmokeFile $Fixture 'data\profiles\web\cordis.patch.yml' @'
 - id: llm-pi-ai
   config:
@@ -116,9 +161,10 @@ try {
                 if (!$Names.Contains($Name)) { throw "$Variant archive omitted listed deployment tool: $Name" }
             }
             if ($Names.Contains('portable-tools/tools/local-cache-test.exe') -or $Names.Contains('portable-tools/assets/unlisted-test.png')) { throw 'Unlisted tool files were included.' }
-            foreach ($PrivatePath in 'data/.credentials.yaml','data/cordis.patch.yml','data/profiles/web/cordis.patch.yml') {
+            foreach ($PrivatePath in $PrivateFiles) {
                 if ($Names.Contains($PrivatePath)) { throw 'Private configuration was included in the main package.' }
             }
+            if (@($Names | Where-Object { $_ -match '^config(?:/|$)' }).Count) { throw 'The private config tree was included in the main package.' }
             if ($Variant -eq 'Clean' -and $Names.Contains('data/profiles/web/node_modules/demo-addon/index.js')) { throw 'Clean package unexpectedly contains installed profile code.' }
             if ($Variant -eq 'Plugins' -and !$Names.Contains('data/profiles/web/node_modules/demo-addon/index.js')) { throw 'Plugins package omitted installed profile code.' }
         } finally { $Archive.Dispose() }
@@ -131,9 +177,21 @@ try {
 
     $PrivateZip = Join-Path $Run 'migration.credentials.zip'
     $CompatPowerShell = Join-Path $PSHOME 'powershell.exe'
-    $PrivateLog = @('4','y','INCLUDE') | & $CompatPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'package-portable.ps1') -OutputPath $PrivateZip 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($PrivateZip)) { throw "Could not export a standalone credential ZIP: $PrivateLog" }
-    if ($PrivateLog -match 'fixture-only-key|gateway\.example\.invalid|mcp\.example\.invalid') { throw 'A private setting was printed during export.' }
+    $DeclinedZip = Join-Path $Run 'declined.credentials.zip'
+    $null = Invoke-SmokeCredentialPack $DeclinedZip 'SKIP'
+    if ([IO.File]::Exists($DeclinedZip)) { throw 'Credential packaging proceeded without explicit confirmation.' }
+    $Lock = [IO.File]::Open((Join-Path $Fixture 'config\.portable-web.lock'), 'Open', 'ReadWrite', 'None')
+    try { $PrivateLog = Invoke-SmokeCredentialPack $PrivateZip 'INCLUDE' }
+    finally { $Lock.Dispose() }
+    if (![IO.File]::Exists($PrivateZip)) { throw "Could not export a standalone credential ZIP: $PrivateLog" }
+    if ($PrivateLog -match 'fixture-only-|gateway\.example\.invalid|mcp\.example\.invalid') { throw 'A private setting was printed during export.' }
+    . (Join-Path $ToolSource 'portable-archives.ps1')
+    $Archive = [IO.Compression.ZipFile]::OpenRead($PrivateZip)
+    try {
+        if (Compare-Object $PrivateFiles @($Archive.Entries | ForEach-Object FullName) -CaseSensitive) {
+            throw 'The credential ZIP did not contain exactly the supported root/data files and regular config files.'
+        }
+    } finally { $Archive.Dispose() }
 
     $ExtractedTools = Join-Path $Run 'extracted-Clean\portable-tools'
     $Deployed = Join-Path $Run 'deployed-from-bundle'
@@ -158,10 +216,94 @@ try {
         throw 'The approved manual MCP client shape was not restored or another plugin was copied.'
     }
     $GlobalSettings = [IO.File]::ReadAllText((Join-Path $Deployed 'data\cordis.patch.yml')) | ConvertFrom-Json
-    if ($GlobalSettings.config.baseURL -ne 'https://deepseek.example.invalid/anthropic' -or
-        (Get-FileHash (Join-Path $Fixture 'data\.credentials.yaml')).Hash -ne (Get-FileHash (Join-Path $Deployed 'data\.credentials.yaml')).Hash) {
-        throw 'The restored user patch or credential store did not match the fixture.'
+    if ($GlobalSettings.config.baseURL -ne 'https://deepseek.example.invalid/anthropic') {
+        throw 'The restored user patch did not match the fixture.'
     }
+    foreach ($Relative in $RawCredentialFiles) {
+        $BackslashPath = $Relative.Replace('/', '\')
+        $SourceHash = Get-FileHash -LiteralPath (Join-Path $Fixture $BackslashPath)
+        $RestoredHash = Get-FileHash -LiteralPath (Join-Path $Deployed $BackslashPath)
+        if ($SourceHash.Hash -ne $RestoredHash.Hash) { throw "Restored credential bytes differ for $Relative" }
+    }
+    foreach ($Relative in '.env.local', 'data\other-state.json', 'config\.portable-web.lock', 'config\empty') {
+        if (Test-Path -LiteralPath (Join-Path $Deployed $Relative)) { throw "Deployment restored an excluded path: $Relative" }
+    }
+    $ConfigOnly = Join-Path $Run 'config-only-install'
+    Write-SmokeFile $ConfigOnly 'runtime\node\node.exe' ''
+    Write-SmokeFile $ConfigOnly 'node_modules\@deepseek-ai\dsh\package.json' '{}'
+    [void][IO.Directory]::CreateDirectory((Join-Path $ConfigOnly 'config\empty\subdirectory'))
+    Write-SmokeFile $ConfigOnly 'config\.portable-web.lock' 'fixture-only-lock'
+    $EmptyZip = Join-Path $Run 'empty.credentials.zip'
+    $null = Invoke-SmokeCredentialPack $EmptyZip 'INCLUDE' $ConfigOnly
+    if ([IO.File]::Exists($EmptyZip)) { throw 'A directory-only config tree created a credential ZIP.' }
+    Write-SmokeFile $ConfigOnly 'config\nested\state.bin' 'fixture-only-config'
+    $ConfigOnlyZip = Join-Path $Run 'config-only.credentials.zip'
+    $null = Invoke-SmokeCredentialPack $ConfigOnlyZip 'INCLUDE' $ConfigOnly
+    $Archive = [IO.Compression.ZipFile]::OpenRead($ConfigOnlyZip)
+    try {
+        if ($Archive.Entries.Count -ne 1 -or $Archive.Entries[0].FullName -cne 'config/nested/state.bin') {
+            throw 'A config-only ZIP did not contain its sole regular file.'
+        }
+    } finally { $Archive.Dispose() }
+
+    foreach ($Case in @(
+        @{ Names = @('config/../escaped'); Reason = 'config/\.\./escaped' },
+        @{ Names = @('config/CON.txt'); Reason = 'config/CON\.txt' },
+        @{ Names = @('config/file.txt:alternate'); Reason = 'config/file\.txt:alternate' },
+        @{ Names = @('config/item./state'); Reason = 'config/item\./state' },
+        @{ Names = @("config/state$([char]0xA0)"); Reason = "config/state$([char]0xA0)" },
+        @{ Names = @("config/state$([char]0x85)"); Reason = "config/state$([char]0x85)" },
+        @{ Names = @('config/state','CONFIG\STATE'); Reason = 'config/state' },
+        @{ Names = @('config/state','config/state/nested'); Reason = 'config/state' },
+        @{ Names = @('config/state/','config/state'); Reason = 'config/state' },
+        @{ Names = @('config/State/a','config/state/b'); Reason = 'config/state' },
+        @{ Names = @('config/.portable-web.lock'); Reason = 'config/\.portable-web\.lock' },
+        @{ Names = @('data/unlisted.json'); Reason = 'data/unlisted\.json' }
+    )) {
+        Assert-SmokeRejection { Invoke-SmokeZip $Case.Names { param($Zip) Get-PortableZipEntries $Zip -Credentials } } $Case.Reason 'An unsafe credential ZIP passed validation.'
+    }
+    Assert-SmokeRejection { Invoke-SmokeZip @('config/link') { param($Zip) Get-PortableZipEntries $Zip -Credentials } 0xA0000000 } 'config/link' 'A ZIP symlink passed validation.'
+    Assert-SmokeRejection { Invoke-SmokeZip @('config/nested/state') { param($Zip) Get-PortableZipEntries $Zip } } 'config/nested/state' 'A main ZIP accepted a private config file.'
+    $Legacy = @(Invoke-SmokeZip @('config/','config/empty/','config/openalex.key') { param($Zip) Get-PortableZipEntries $Zip -Credentials })
+    if ($Legacy.Count -ne 1 -or $Legacy[0].Name -cne 'config/openalex.key') { throw 'A legacy credential ZIP was not accepted.' }
+
+    $Outside = Join-Path $Run 'outside-credential-root'
+    Write-SmokeFile $Outside 'outside.bin' 'fixture-only-target'
+    $JunctionPath = Join-Path $ConfigOnly 'config\nested\linked'
+    $Junction = New-Item -ItemType Junction -Path $JunctionPath -Value $Outside
+    try {
+        Assert-SmokeRejection { Get-PortableCredentialSources $ConfigOnly } 'linked' 'Credential export followed a junction.'
+        Assert-SmokeRejection {
+            Invoke-SmokeZip @('config/nested/linked/unexpected.bin') {
+                param($Zip)
+                foreach ($File in @(Get-PortableZipEntries $Zip -Credentials)) { Expand-PortableCredentialEntry $ConfigOnly $File }
+            }
+        } 'linked' 'Credential restore followed a junction.'
+        if (Test-Path -LiteralPath (Join-Path $Outside 'unexpected.bin')) { throw 'Credential restore wrote through a junction.' }
+    } finally {
+        if ($Junction.FullName -ieq $JunctionPath -and ($Junction.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            [IO.Directory]::Delete($Junction.FullName)
+        }
+    }
+    Assert-SmokeRejection {
+        Invoke-SmokeZip @('config/nested/state.bin') {
+            param($Zip)
+            foreach ($File in @(Get-PortableZipEntries $Zip -Credentials)) { Expand-PortableCredentialEntry $ConfigOnly $File }
+        }
+    } 'config/nested/state\.bin' 'Credential restore overwrote an existing file.'
+    [void][IO.Directory]::CreateDirectory((Join-Path $ConfigOnly 'config\nested\ArchiveStateDirectory'))
+    if ([IO.Directory]::Exists((Join-Path $ConfigOnly 'config\nested\ARCHIV~1'))) {
+        Assert-SmokeRejection {
+            Invoke-SmokeZip @('config/nested/ARCHIV~1/alias.bin') {
+                param($Zip)
+                foreach ($File in @(Get-PortableZipEntries $Zip -Credentials)) { Expand-PortableCredentialEntry $ConfigOnly $File }
+            }
+        } 'ARCHIV~1' 'Credential restore wrote through a Windows short-name alias.'
+        if (Test-Path -LiteralPath (Join-Path $ConfigOnly 'config\nested\ArchiveStateDirectory\alias.bin')) {
+            throw 'Credential restore created a file through a Windows short-name alias.'
+        }
+    }
+
     $Repack = Join-Path $Run 'repacked-1.2.3-clean.zip'
     $null = Invoke-SmokePack 'Clean' $Repack (Join-Path $Deployed 'portable-tools')
     $Archive = [IO.Compression.ZipFile]::OpenRead($Repack)

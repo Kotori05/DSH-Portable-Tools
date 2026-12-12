@@ -17,12 +17,24 @@ Choose **7** to repair Web Profile dependencies using a matching pnpm lockfile. 
 
 Type `y` at the credential prompt, review the archive paths, and type `INCLUDE`. This creates a separate unencrypted `.credentials.zip`. To create only this private ZIP, choose **3 → 4** in the installed tools menu. It requires no 7-Zip. Select it alongside the JSON manifest when deploying.
 
-- The ZIP preserves `.env`, `data/.env`, `data/.credentials.yaml`, and `config/npmrc` byte for byte.
+- The ZIP preserves `.env`, `data/.env`, `data/.credentials.yaml` and all regular files under `config/` byte for byte, including nested and hidden files, `config/openalex.key` and `config/npmrc`. Review this list for unrelated private files. Empty directories and the transient `config/.portable.lock` and `config/.portable-web.lock` are omitted. Linked paths, collisions and overwrites are rejected.
 - User and Profile patches contribute settings for built-in model providers and the default model. API endpoints, protocols, model catalogs, credential references, and the chosen default reasoning effort are restored to their original Profile.
 - MCP settings include `mcp-manager` and `@deepseek-ai/dsh-mcp-client` entries declared in top-level `insert` lists. Selected settings must be plain YAML data. Cordis `!!js` expressions, YAML aliases, nested insertions, and unrelated plugin entries require separate migration. Stdio commands, paths, and executables must work on the destination PC. Deployment restores the legacy OpenAlex launcher in a disabled state when its local server entry or guide is missing. After installing the server, point Portable Node.js directly at the server's `dist/index.js` so the server can load its packaged guide.
 - For the MCP Connector marketplace, export redacted JSON from **Installed → Configuration backup**, import it in the destination plugin, and fill in placeholders. Reauthorize OAuth connections on the destination.
 
-Keep this ZIP private. The confirmation shows paths only.
+Keep this ZIP private. The confirmation shows paths only. Restore only trusted configurations. Review the declared skill text before sharing a deployment manifest.
+
+## Local MCP extensions
+
+Use the new tools on the source machine. From the installed root run `runtime\node\node.exe portable-tools\portable-extensions.cjs register-openalex .` to register an existing legacy installation from its npm lock and guide, then run `runtime\node\node.exe portable-tools\portable-extensions.cjs doctor .`. Other local tools can be declared in `portable-extensions.json` at the installation root.
+
+```json
+{"schemaVersion":1,"extensions":[{"id":"example","package":"@example/server","version":"1.2.3","entry":"dist/index.js","platforms":["win32","linux"],"skills":["skills/example/SKILL.md"],"mcpServers":["example"],"credentials":["EXAMPLE_KEY"]}]}
+```
+
+Each `tools/<id>` project needs an npm v3 lock, one direct dependency and integrity-pinned public npm tarballs. `entry` is relative to the installed package. Export the deployment JSON and private ZIP separately. The v2 manifest carries lock data and explicitly listed skill text (128 KiB per file, 1 MiB per manifest). Without registered extensions the export stays at v1. Runtime archives omit these tools. Manifest deployment rebuilds them before restoring credentials using `npm ci --ignore-scripts`, requiring network access. For a runtime ZIP add `-ExtensionManifestPath .\deployment.json` to `deploy-portable.ps1`. For an existing install run `node portable-tools/portable-extensions.cjs install . deployment.json` with Portable Node. Conflicting local declarations, locks or skill edits are preserved. Upgrades check extensions without bumping their versions.
+
+For stdio, use `node`, arguments `["portable-tools/portable-extensions.cjs","run-local","example"]`, cwd `${credential:DSH_PORTABLE_ROOT}` and credential templates in the environment. Enable `expandTemplates` for direct clients. Existing legacy OpenAlex launchers are migrated on restore and can still use `config/openalex.key`. Missing local files disable affected restored connections. Enable them manually after repair.
 
 ## Deployment
 

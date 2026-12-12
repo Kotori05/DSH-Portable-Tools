@@ -44,6 +44,24 @@ function Get-PortableDeploymentTarget([string]$Path) {
     [pscustomobject]@{ Path = $Output; Parent = $Parent; Exists = [bool]$Existing }
 }
 
+function Install-PortableExtensions([string]$Root, [string]$ManifestPath) {
+    $Node = Join-Path $Root 'runtime\node\node.exe'
+    $Helper = Join-Path $PSScriptRoot 'portable-extensions.cjs'
+    $ManifestFile = (Resolve-Path -LiteralPath $ManifestPath).ProviderPath
+    $Options, $ModulePath = $env:NODE_OPTIONS, $env:NODE_PATH
+    try {
+        $env:NODE_OPTIONS = $null
+        $env:NODE_PATH = $null
+        $ErrorActionPreference = 'Continue'
+        & $Node $Helper install $Root $ManifestFile | Out-Host
+        if ($LASTEXITCODE -eq 2) { Write-Warning 'One or more extensions need attention. Run the configuration check for details.' }
+        elseif ($LASTEXITCODE -ne 0) { throw 'Could not validate or restore the Portable extensions manifest.' }
+    } finally {
+        $env:NODE_OPTIONS = $Options
+        $env:NODE_PATH = $ModulePath
+    }
+}
+
 function Assert-PortableDeploymentUnlinked($Item) {
     if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw (Get-PortableText 'deploy.target-linked' 'Deployment paths cannot use symbolic links or junctions: {0}' @($Item.FullName))

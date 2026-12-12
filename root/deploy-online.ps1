@@ -326,17 +326,14 @@ const stagedPath = file => {
 }
 
 function Add-OnlineCredentials([string]$TargetRoot, [string]$Path) {
-    $File = Get-Item -LiteralPath $Path -Force
-    Assert-OnlineLocal $File
+    $AbsolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $File = Get-PortableUnlinkedItem $AbsolutePath
+    if ($File -isnot [IO.FileInfo]) { throw 'Select a local credential ZIP file.' }
     $Zip = [IO.Compression.ZipFile]::OpenRead($File.FullName)
     try {
         $Entries = @(Get-PortableZipEntries $Zip -Credentials)
         if (!$Entries.Count) { throw (Get-OnlineText 'emptyCredentials' 'The credential ZIP is empty.') }
-        foreach ($Entry in $Entries) {
-            $Target = Join-Path $TargetRoot $Entry.Name.Replace('/', '\')
-            New-OnlineDirectory ([IO.Path]::GetDirectoryName($Target))
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry.Entry, $Target, $false)
-        }
+        foreach ($Entry in $Entries) { Expand-PortableCredentialEntry $TargetRoot $Entry }
         Assert-PortableCredentialSettings $TargetRoot $Entries
     } finally { $Zip.Dispose() }
 }
@@ -395,6 +392,7 @@ try {
     if ($Manifest) {
         Install-OnlineProfiles $Manifest.profiles $TargetRoot $Scratch $Output (Join-Path $NodeDir 'node.exe') $PnpmBin $Version
     }
+    if ($Manifest -and $Manifest.schemaVersion -eq 2) { Install-PortableExtensions $TargetRoot $ManifestPath }
     if ($CredentialPath) { Add-OnlineCredentials $TargetRoot $CredentialPath }
     Assert-OnlineLocal (Get-Item -LiteralPath $TargetRoot -Force)
     Publish-PortableDeployment $TargetRoot $Target

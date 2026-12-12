@@ -75,6 +75,10 @@ Open the menu in an installed copy, choose **3**, then choose a package type.
 | 3 | One deployment manifest JSON with DSH, Node, and supported Profile dependency versions | Extract the tools release ZIP and import the JSON with first-run deployment option **3** |
 | 4 | Private credentials and settings ZIP with model API endpoints and built-in MCP manager configuration | Select the `.credentials.zip` alongside the manifest or runtime ZIP during deployment |
 
+Private backups now include regular files recursively under `config/`, including `openalex.key`, except for two runtime locks. [Register external MCP tools and skills](root/README-packaging.en.md#local-mcp-extensions) before exporting a manifest and private ZIP. On Linux/WSL, run `runtime/node/bin/node portable-tools/portable-extensions.cjs register-openalex .` at the source root for legacy OpenAlex. Run `bash portable-tools/linux/portable.sh credentials ~/private.zip` to export unencrypted settings. Pass `--credentials ~/private.zip` to `deploy` or `restore`. For local archive restores add `--extensions deployment.json`, or use `portable.sh extensions deployment.json` to repair an installation. Review selected skill text and keep private backups secure.
+
+**Windows workspace diagnostics**. In the affected DSH workspace-write shell, run `& 'C:\path\to\portable-tools\Test-DshWorkspace.ps1' -Projects 'project1','project2' -Probe` from the workspace root. Substitute actual paths. Omit `-Projects` to inspect only the root. Omit `-Probe` for read-only token, SID and integrity checks. The optional probe creates and removes temporary files and directories without changing permissions.
+
 Runtime ZIP packaging uses 7-Zip. The manifest and private settings ZIP can be exported separately without 7-Zip. To generate the private ZIP alongside a runtime ZIP, confirm `y` and `INCLUDE` during packaging. Keep the unencrypted ZIP private. [Packaging and migration guide](root/README-packaging.en.md)
 
 ## Network proxy

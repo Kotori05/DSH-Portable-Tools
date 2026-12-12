@@ -2,6 +2,8 @@ export-portable-manifest.cjs
 portable-locks.cjs
 portable-utf8.cjs
 portable-i18n.cjs
+portable-extensions.cjs
+portable-settings-archive.cjs
 linux/portable.sh
 linux/portable-menu.sh
 linux/portable-web.py

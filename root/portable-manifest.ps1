@@ -15,12 +15,15 @@ function Test-PortableProfileName([string]$Name) {
 }
 
 function Assert-PortableDeploymentManifest($Manifest) {
-    Assert-PortableManifestFields $Manifest @('schemaVersion', 'dshVersion', 'nodeVersion', 'profiles')
-    if ($Manifest.schemaVersion -isnot [int] -or $Manifest.schemaVersion -ne 1 -or
+    $Fields = @('schemaVersion', 'dshVersion', 'nodeVersion', 'profiles')
+    if ($Manifest.schemaVersion -eq 2) { $Fields += 'extensions' }
+    Assert-PortableManifestFields $Manifest $Fields
+    if ($Manifest.schemaVersion -isnot [int] -or $Manifest.schemaVersion -notin 1, 2 -or
+        ($Manifest.schemaVersion -eq 2 -and ($Manifest.extensions -isnot [array] -or $Manifest.extensions.Count -gt 32)) -or
         $Manifest.dshVersion -isnot [string] -or $Manifest.dshVersion -cnotmatch $PortableExactVersion -or
         $Manifest.nodeVersion -isnot [string] -or $Manifest.nodeVersion -cnotmatch '^\d+\.\d+\.\d+$' -or
         $Manifest.profiles -isnot [array] -or $Manifest.profiles.Count -gt 64) {
-        throw (Get-PortableText 'manifest.version' 'Expected schema version 1, exact DSH and stable Node versions, and a profiles array.')
+        throw (Get-PortableText 'manifest.version' 'Expected schema version 1 or 2, exact DSH and stable Node versions, and a profiles array.')
     }
     $Profiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($Profile in $Manifest.profiles) {

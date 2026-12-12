@@ -9,7 +9,8 @@ param(
     [string]$Destination,
     [ValidateSet('Configured', 'Direct')][string]$ProxyMode,
     [switch]$NonInteractive,
-    [switch]$InstallCurrentTools
+    [switch]$InstallCurrentTools,
+    [string]$ExtensionManifestPath
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'portable-i18n.ps1')
@@ -22,6 +23,7 @@ $CredentialZip = $null
 $Stage = $null
 $ExitCode = 0
 try {
+    if ($ExtensionManifestPath -and ($Version -or $ManifestPath)) { throw '-ExtensionManifestPath is for deployment from a main ZIP.' }
     if ($PackagePath -and ($Version -or $ManifestPath -or $NodeVersion)) {
         throw (Get-PortableText 'deploy.exclusive' 'Specify a main ZIP, an online version, or a deployment manifest.')
     }
@@ -94,7 +96,10 @@ try {
     }
     $CredentialEntries = @()
     if ($CredentialPath) {
-        $CredentialZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $CredentialPath).ProviderPath)
+        $PrivatePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CredentialPath)
+        $PrivateFile = Get-PortableUnlinkedItem $PrivatePath
+        if ($PrivateFile -isnot [IO.FileInfo]) { throw 'Select a local credential ZIP file.' }
+        $CredentialZip = [IO.Compression.ZipFile]::OpenRead($PrivateFile.FullName)
         $CredentialEntries = @(Get-PortableZipEntries $CredentialZip -Credentials)
         if (!$CredentialEntries.Count) { throw (Get-PortableText 'deploy-portable.7' 'The credential ZIP is empty.') }
         foreach ($File in $CredentialEntries) {
@@ -116,7 +121,7 @@ try {
     New-Item -Path $StagePath -ItemType Directory | Out-Null
     $Stage = $StagePath
     $Count = 0
-    foreach ($File in ($MainEntries + $CredentialEntries)) {
+    foreach ($File in $MainEntries) {
         $Target = Join-Path $Stage $File.Name.Replace('/', '\')
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target))
         [IO.Compression.ZipFileExtensions]::ExtractToFile($File.Entry, $Target, $false)
@@ -125,10 +130,12 @@ try {
             Write-Progress -Activity (Get-PortableText 'deploy-portable.13' 'Deploying DSH Portable') -Status (Get-PortableText 'deploy-portable.14' '{0} / {1} files' @(($Count), ($($Names.Count)))) -PercentComplete ([int](100 * $Count / $Names.Count))
         }
     }
-    Assert-PortableCredentialSettings $Stage $CredentialEntries
-    if ($InstallCurrentTools -or !$CurrentLayout) {
+    if ($InstallCurrentTools -or !$CurrentLayout -or ($ExtensionManifestPath -and !$Names.Contains('portable-tools/portable-extensions.cjs'))) {
         Install-PortableToolFiles $PSScriptRoot $Stage -BackupFlatTools:($LegacyTools -or $Names.Contains('DSH Portable.exe'))
     }
+    if ($ExtensionManifestPath) { Install-PortableExtensions $Stage $ExtensionManifestPath }
+    foreach ($File in $CredentialEntries) { Expand-PortableCredentialEntry $Stage $File }
+    Assert-PortableCredentialSettings $Stage $CredentialEntries
     Write-PortableMenuCommand $Stage
     Publish-PortableDeployment $Stage $DeployTarget
     if (!$DeployTarget.Exists) { $Stage = $null }

@@ -37,6 +37,7 @@ portable_launch_env() {
   export DSH_HOME="$portable_root/data"
   export XDG_CONFIG_HOME="$portable_root/config"
   export NPM_CONFIG_CACHE="$portable_root/cache/npm"
+  export DSH_PORTABLE_ROOT="$portable_root"
   export NPM_CONFIG_USERCONFIG="$portable_root/config/npmrc"
   export PNPM_CONFIG_STORE_DIR="$portable_root/cache/pnpm-store"
   export PNPM_HOME="$portable_root/runtime/pnpm-home"

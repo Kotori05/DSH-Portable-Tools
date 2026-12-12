@@ -1334,6 +1334,9 @@ if (mode === "sort-versions") {
         Write-Host (Get-PortableText 'upgrade-dsh.125' '[5/6] Applying Profile plugin updates...')
     } else {
         Write-Host (Get-PortableText 'upgrade-dsh.126' '[5/6] Upgrading DSH core...')
+        $ExtensionNode = if ($RuntimePlan.candidate) { Join-Path $StagedNode 'node.exe' } else { $Node }
+        & $ExtensionNode (Join-Path $PSScriptRoot 'portable-extensions.cjs') doctor $Root
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'External extension checks need attention. See the [EXTENSIONS] message above.' }
         Switch-PortableCore $Root $UpgradeStage.path $StagedNode $Backup $RuntimePlan.candidate $SelectedVersion $UpgradeStage
         $CoreUpgradeSucceeded = $true
         $SemverPath = Find-SemverModule -PortableRoot $Root -ProfileDirectory $Profile
@@ -1538,6 +1541,8 @@ if (mode === "sort-versions") {
     Write-Host ''
     Write-Host (Get-PortableText 'upgrade-dsh.154' '[6/6] Final verification...')
     Assert-PortableIntegrity $Root
+    & $Node (Join-Path $PSScriptRoot 'portable-extensions.cjs') doctor $Root
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'External extension checks need attention. See the [EXTENSIONS] message above.' }
     $FinalVersion = Get-PackageVersion (Join-Path $Root 'node_modules\@deepseek-ai\dsh\package.json')
     Write-Host (Get-PortableText 'upgrade-dsh.155' 'DSH version: {0}' @(($FinalVersion)))
 
