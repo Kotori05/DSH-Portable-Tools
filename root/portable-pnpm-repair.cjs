@@ -87,7 +87,7 @@ function runPortablePnpm(root, profile, args, logFile) {
   }
   if (!fs.existsSync(pnpmBin)) throw new Error(text('Portable pnpm is unavailable: {file}', { file: pnpmBin }));
   const result = spawnSync(process.execPath, [pnpmBin, ...args], {
-    cwd: profile, env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    cwd: profile, env: { ...process.env, CI: 'true' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   });
   if (logFile) {
     fs.appendFileSync(logFile, `$ pnpm ${args.join(' ')}\n${result.stdout || ''}${result.stderr || ''}\n`, { mode: 0o600 });
@@ -129,6 +129,7 @@ async function reconcileLock(root, profile) {
       // after the lock-only operation, before the updater has a chance to replace them.
       const result = runPortablePnpm(root, profile, [
         'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
+        '--config.minimum-release-age-strict=true', '--config.strict-dep-builds=false',
       ], logFile);
       if (result.exitCode !== 0) {
         throw new Error(text('pnpm could not rebuild the lockfile (exit {code}). Diagnostics: {log}', { code: result.exitCode, log: logFile }));
@@ -156,6 +157,7 @@ async function reconcileLock(root, profile) {
         // present, and keeps node_modules consistent with the rebuilt lockfile.
         const sync = runPortablePnpm(root, profile, [
           'install', '--frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
+          '--config.minimum-release-age-strict=true', '--config.strict-dep-builds=false',
         ], logFile);
         if (sync.exitCode !== 0) {
           throw new Error(text('pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}', { code: sync.exitCode, log: logFile }));
@@ -268,6 +270,7 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
       if (pins.length) console.log(`[PNPM] ${text('Recovering with {count} exact compatible plugin versions for DSH.', { count: pins.length })}`);
       const install = runPortablePnpm(root, profile, [
         'install', frozen ? '--frozen-lockfile' : '--no-frozen-lockfile', '--prefer-offline', '--no-optimistic-repeat-install',
+        '--config.minimum-release-age-strict=true', '--config.strict-dep-builds=false',
       ], logFile);
       if (install.exitCode !== 0) {
         throw new Error(text('pnpm install failed (exit {code}). Diagnostics: {log}', { code: install.exitCode, log: logFile }));

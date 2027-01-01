@@ -670,10 +670,16 @@ function Invoke-PluginInstall {
 
     $Captured = @()
     $Code = 1
+    $PreviousCI = $env:CI
     Push-Location $ProfileDirectory
     try {
         $ErrorActionPreference = 'Continue'
-        $Captured = @(& $PnpmCmd add --save-exact --reporter=append-only $PackageSpec 2>&1 | ForEach-Object {
+        # Keep release-age handling in the updater (where previous-version fallback
+        # is offered) and let pnpm record unapproved build scripts as pending instead
+        # of failing the whole update. CI mode prevents pnpm's own interactive prompt.
+        $env:CI = 'true'
+        $Captured = @(& $PnpmCmd add --save-exact --reporter=append-only `
+            --config.minimum-release-age-strict=true --config.strict-dep-builds=false $PackageSpec 2>&1 | ForEach-Object {
             Write-Host ([string]$_)
             $_
         })
@@ -682,6 +688,7 @@ function Invoke-PluginInstall {
         $Captured += $_.Exception.Message
         $Code = 1
     } finally {
+        $env:CI = $PreviousCI
         Pop-Location
     }
 
@@ -1180,10 +1187,11 @@ if (mode === "sort-versions") {
             $DoPluginScan = $false
             $PluginUpdateFailed = $true
         } else {
-            # Inspect only. If recovery is needed, compatibility pins are chosen by
-            # the scan first; resolving them before that could conflict with the
-            # currently installed versions instead of upgrading them.
-            $NeedsProfileRepair = !(Initialize-UpgradeProfile -CheckOnly)
+            # Lock repair no longer goes through DSH's compatibility gate, so it can
+            # safely fix lock-only drift before scanning even while old plugins are
+            # still installed. If manifest and installed versions truly disagree,
+            # this returns false and the scan selects exact pins for recovery.
+            $NeedsProfileRepair = !(Initialize-UpgradeProfile)
         }
     }
 
