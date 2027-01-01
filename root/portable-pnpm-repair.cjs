@@ -8,6 +8,7 @@ const { readJson } = require('./portable-utf8.cjs');
 
 const lockName = 'pnpm-lock.yaml';
 const manifestNames = ['package.json', lockName, 'pnpm-workspace.yaml'];
+const dependencyFields = ['dependencies', 'optionalDependencies', 'devDependencies'];
 
 function statLocal(file) {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -40,6 +41,120 @@ function backupLock(root, profile, requested) {
 function gitDependencyNames(manifest) {
   const specs = Object.entries({ ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies });
   return specs.filter(([, spec]) => /^(?:github:|gitlab:|bitbucket:|git[+:@]|ssh:)|^https?:\/\/[^\s]+\.git(?:#|$)|^[\w.-]+\/[\w.-]+(?:#|$)/i.test(spec)).map(([name]) => name);
+}
+
+function installedDirectVersions(profile) {
+  const manifest = readProfile(profile).manifest;
+  const versions = {};
+  for (const field of dependencyFields) {
+    for (const name of Object.keys(manifest[field] || {}).sort()) {
+      const file = path.join(profile, 'node_modules', ...name.split('/'), 'package.json');
+      const stat = statLocal(file);
+      if (!stat?.isFile()) continue;
+      versions[name] = readJson(file).version;
+    }
+  }
+  return versions;
+}
+
+function declaredDirectNames(profile) {
+  const manifest = readProfile(profile).manifest;
+  const names = [];
+  for (const field of dependencyFields) {
+    for (const name of Object.keys(manifest[field] || {})) {
+      if (!names.includes(name)) names.push(name);
+    }
+  }
+  return names;
+}
+
+async function reconcileLock(root, profile) {
+  const { withFileLock, writeFileAtomic } = await import('@deepseek-ai/dsh-atomic-write');
+  const { runProfilePnpm } = await import('@deepseek-ai/dsh-plugin-manager/operations');
+  const liveLock = path.join(profile, lockName);
+  const backupRoot = path.join(root, 'backup', 'pnpm-lock-repair');
+  for (const dir of [path.join(root, 'data'), path.dirname(profile), profile, path.dirname(backupRoot), backupRoot]) statLocal(dir);
+  await withFileLock(path.join(profile, 'package.json'), async () => {
+    for (const name of manifestNames) statLocal(path.join(profile, name));
+    const current = readProfile(profile);
+    if (current.lock) return;
+    const beforeInstalled = installedDirectVersions(profile);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = path.join(backupRoot, `${stamp}-${randomUUID().slice(0, 8)}`);
+    fs.mkdirSync(backup, { recursive: true });
+    const saved = new Map();
+    for (const name of manifestNames) {
+      const file = path.join(profile, name);
+      if (!fs.existsSync(file)) continue;
+      const bytes = fs.readFileSync(file);
+      fs.writeFileSync(path.join(backup, name), bytes);
+      saved.set(name, bytes);
+    }
+    console.log(`[PNPM] ${text('Profile lock repair backup: {backup}', { backup })}`);
+    if (!current.lock) fs.rmSync(liveLock, { force: true });
+    try {
+      const context = {
+        profile: 'web', dir: profile, cwd: root,
+        installAnchor: path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
+      };
+      // Use the installed tree to resolve only the missing or inconsistent lock data.
+      // --lockfile-only leaves node_modules untouched and preserves already-installed versions.
+      const result = await runProfilePnpm(context, [
+        'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
+      ], {
+        execution: 'cli', outputBytes: 32768, activateNewBundles: false,
+        onOutput: (chunk, stream) => process[stream].write(chunk),
+      });
+      if (result.exitCode !== 0) {
+        throw new Error(text('pnpm could not rebuild the lockfile (exit {code}). Diagnostics: {log}', { code: result.exitCode, log: result.logPath }));
+      }
+      const after = readProfile(profile);
+      const state = checkProfile(profile);
+      const packageFile = path.join(profile, 'package.json');
+      if (!after.lock || !state.lockUsable || !saved.has('package.json') || !fs.readFileSync(packageFile).equals(saved.get('package.json'))) {
+        throw new Error(text('The rebuilt pnpm lockfile failed profile verification.'));
+      }
+      const afterInstalled = installedDirectVersions(profile);
+      if (JSON.stringify(beforeInstalled) !== JSON.stringify(afterInstalled)) {
+        throw new Error(text('The lockfile rebuild unexpectedly changed installed dependencies.'));
+      }
+      for (const name of Object.keys(beforeInstalled)) {
+        if (state.missing.some(entry => entry.startsWith(`${name} (`))) {
+          throw new Error(text('The rebuilt lockfile would change the installed version of {name}.', { name }));
+        }
+      }
+      const allDeclaredInstalled = declaredDirectNames(profile).every(name =>
+        Object.prototype.hasOwnProperty.call(beforeInstalled, name));
+      if (state.missing.length === 0 && allDeclaredInstalled) {
+        // A lockfile-only operation does not refresh pnpm's virtual-store snapshot.
+        // A frozen install is a metadata-only no-op when every package is already
+        // present, and keeps node_modules consistent with the rebuilt lockfile.
+        const sync = await runProfilePnpm(context, [
+          'install', '--frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
+        ], {
+          execution: 'cli', outputBytes: 32768, activateNewBundles: false,
+          onOutput: (chunk, stream) => process[stream].write(chunk),
+        });
+        if (sync.exitCode !== 0) {
+          throw new Error(text('pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}', { code: sync.exitCode, log: sync.logPath }));
+        }
+        const synced = checkProfile(profile);
+        if (!synced.lockUsable || synced.missing.length !== 0 ||
+            JSON.stringify(installedDirectVersions(profile)) !== JSON.stringify(beforeInstalled)) {
+          throw new Error(text('The rebuilt pnpm lockfile failed final installation verification.'));
+        }
+      }
+      console.log(`[PNPM] ${text('Rebuilt pnpm-lock.yaml from the installed Web Profile dependencies.', { backup })}`);
+    } catch (error) {
+      for (const name of manifestNames) {
+        const file = path.join(profile, name);
+        if (saved.has(name)) await writeFileAtomic(file, saved.get(name), { mode: 0o600 });
+        else fs.rmSync(file, { force: true });
+      }
+      console.error(`[PNPM] ${text('Restored the pre-repair Profile files after lockfile rebuild failed.')}`);
+      throw error;
+    }
+  }, { waitMs: 120000 });
 }
 
 function assertGitAvailable(manifest) {
@@ -91,11 +206,11 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
   await withFileLock(path.join(profile, 'package.json'), async () => {
     for (const name of manifestNames) statLocal(path.join(profile, name));
     const current = readProfile(profile);
-    if (current.lockExists && !current.lock) throw new Error(text('The current pnpm lockfile does not match package.json.'));
+    const useSeedLock = lockMode === 'frozen';
+    if (current.lockExists && !current.lock && !useSeedLock) throw new Error(text('The current pnpm lockfile does not match package.json.'));
     if (current.lock && sourceLock && path.resolve(sourceLock) !== liveLock) {
       throw new Error(text('A current pnpm lockfile appeared during repair preparation. Run the repair again.'));
     }
-    const useSeedLock = lockMode === 'frozen';
     const wantedLock = sourceLock || liveLock;
     if (useSeedLock && !readProfile(profile, wantedLock).lock) throw new Error(text('No pnpm lockfile matches the current profile.'));
     if (!useSeedLock && current.lock) throw new Error(text('A current pnpm lockfile appeared during repair preparation. Run the repair again.'));
@@ -186,6 +301,8 @@ async function main() {
     const names = gitDependencyNames(readProfile(profile).manifest);
     process.stdout.write(JSON.stringify({ names }).replace(/[^\x00-\x7f]/g, char =>
       `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`));
+  } else if (mode === 'reconcile-lock') {
+    await reconcileLock(root, profile);
   } else if (mode === 'repair') {
     if (arg2 !== 'frozen' && arg2 !== 'unlocked') throw new Error(text('Unknown repair mode.'));
     await repair(root, profile, arg1, arg2, arg3 === '-' ? undefined : arg3,
@@ -195,7 +312,11 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(`[PNPM] ${error.message}`);
-  process.exitCode = 1;
-});
+module.exports = { reconcileLock, repair, backupLock, gitDependencyNames };
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(`[PNPM] ${error.message}`);
+    process.exitCode = 1;
+  });
+}

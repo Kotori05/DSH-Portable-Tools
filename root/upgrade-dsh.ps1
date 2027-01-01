@@ -492,6 +492,175 @@ function Resolve-MinimumReleaseAgeViolation {
     }
 }
 
+$script:ReleaseAgeFallbackAll = $false
+
+function Find-PreviousCompatiblePluginVersion {
+    param(
+        [string]$PnpmCmd,
+        [string]$ProfileDirectory,
+        [string]$BundleName,
+        [string]$BlockedVersion,
+        [string]$CurrentVersion,
+        [string]$TargetVersion,
+        [string]$NodeExe,
+        [string]$HelperFile,
+        [string]$SemverPath,
+        [string]$CacheDir
+    )
+
+    $Found = [pscustomobject]@{ version = $null; manifest = $null; error = $null }
+    Push-Location $ProfileDirectory
+    try {
+        $VersionOutput = & $PnpmCmd view $BundleName versions --json
+        $VersionExit = $LASTEXITCODE
+        if ($VersionExit -ne 0) {
+            $Found.error = "Could not list published versions: $(($VersionOutput | Out-String).Trim())"
+            return $Found
+        }
+        $InputFile = Join-Path $CacheDir 'dsh-plugin-fallback-input.json'
+        Write-Utf8NoBom -Path $InputFile -Content (ConvertTo-Json -InputObject @{
+            versions = (($VersionOutput | Out-String).Trim())
+            before = $BlockedVersion
+            after = $CurrentVersion
+            limit = 30
+        } -Depth 10 -Compress)
+        $Order = Invoke-NodeHelper -NodeExe $NodeExe -HelperFile $HelperFile `
+            -SemverPath $SemverPath -Mode 'fallback-order' -InputFile $InputFile
+        $Errors = @()
+        foreach ($CandidateVersion in @($Order.candidates)) {
+            $ExactSpec = "$BundleName@$CandidateVersion"
+            $ExactOutput = & $PnpmCmd view $ExactSpec version engines peerDependencies dsh --json
+            $ExactExit = $LASTEXITCODE
+            if ($ExactExit -ne 0) {
+                $Errors += "$ExactSpec : $(($ExactOutput | Out-String).Trim())"
+                continue
+            }
+            try {
+                $ExactRaw = ($ExactOutput | Out-String).Trim()
+                $ExactManifest = ConvertFrom-Json -InputObject $ExactRaw
+                if (!$ExactManifest -or $ExactManifest.version -cne $CandidateVersion) {
+                    throw "Expected metadata for version $CandidateVersion."
+                }
+                Write-Utf8NoBom -Path $InputFile -Content (ConvertTo-Json -InputObject @{
+                    manifest = $ExactManifest
+                    targetVersion = $TargetVersion
+                } -Depth 100 -Compress)
+                $Check = Invoke-NodeHelper -NodeExe $NodeExe -HelperFile $HelperFile `
+                    -SemverPath $SemverPath -Mode 'check-plugin-candidate' -InputFile $InputFile
+                if ($Check.compatible) {
+                    $Found.version = [string]$CandidateVersion
+                    $Found.manifest = $ExactManifest
+                    return $Found
+                }
+            } catch {
+                $Errors += "$ExactSpec : invalid metadata ($($_.Exception.Message))"
+            }
+        }
+        if ($Errors.Count -gt 0) {
+            $Found.error = 'Could not inspect earlier compatible versions: ' + (($Errors | Select-Object -First 3) -join ' | ')
+        }
+        return $Found
+    } catch {
+        $Found.error = $_.Exception.Message
+        return $Found
+    } finally {
+        Pop-Location
+    }
+}
+
+function Invoke-PluginUpdateWithFallback {
+    param(
+        [pscustomobject]$Item,
+        [string]$PnpmCmd,
+        [string]$ProfileDirectory,
+        [string]$TargetVersion,
+        [string]$NodeExe,
+        [string]$HelperFile,
+        [string]$SemverPath,
+        [string]$CacheDir,
+        [int]$InstallIndex = 0,
+        [int]$UpdateCount = 0,
+        [int]$RetryRound = 0,
+        [switch]$NonInteractive
+    )
+
+    $CandidateVersion = [string]$Item.candidateVersion
+    $UsedFallback = $false
+    while ($true) {
+        $Spec = "$($Item.name)@$CandidateVersion"
+        Write-Host ''
+        if ($UsedFallback) {
+            Write-Host (Get-PortableText 'upgrade-dsh.181' '[FALLBACK] Trying previous compatible version {0}.' @(($Spec)))
+            Write-Host (Get-PortableText 'upgrade-dsh.137' '  Using the Portable pnpm CLI directly (avoids DSH CLI startup compatibility gate).')
+        } elseif ($RetryRound -gt 0) {
+            Write-Host (Get-PortableText 'upgrade-dsh.143' 'Retrying {0} (retry {1}/{2})...' @(($Spec), ($RetryRound), (2)))
+        } else {
+            Write-Host (Get-PortableText 'upgrade-dsh.136' '[INSTALL {0}/{1}] Updating {2} ...' @(($InstallIndex), ($UpdateCount), ($Spec)))
+            Write-Host (Get-PortableText 'upgrade-dsh.137' '  Using the Portable pnpm CLI directly (avoids DSH CLI startup compatibility gate).')
+        }
+
+        $Attempt = Invoke-PluginInstall -PnpmCmd $PnpmCmd -ProfileDirectory $ProfileDirectory -PackageSpec $Spec
+        $InstalledPluginVersion = Get-PackageVersion (Get-ProfilePackagePath -ProfileDirectory $ProfileDirectory -PackageName $Item.name)
+        if ($Attempt.exitCode -eq 0 -and $InstalledPluginVersion -eq $CandidateVersion) {
+            Write-Host (Get-PortableText 'upgrade-dsh.138' 'Verified {0}@{1}' @(($Item.name), ($InstalledPluginVersion))) -ForegroundColor Green
+            return [pscustomobject]@{ status = 'verified'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = $null }
+        }
+        if ($Attempt.exitCode -eq 0) {
+            Write-Warning (Get-PortableText 'upgrade-dsh.139' 'Version verification mismatch for {0}: expected {1}, found ''{2}''.' @(($Item.name), ($CandidateVersion), ($InstalledPluginVersion)))
+        } else {
+            Write-Warning (Get-PortableText 'upgrade-dsh.140' 'Update failed: {0} (exit code {1}).' @(($Spec), ($Attempt.exitCode)))
+        }
+
+        $Violations = @(Get-MinimumReleaseAgeViolations -OutputText $Attempt.outputText)
+        if ($Violations.Count -eq 0) {
+            return [pscustomobject]@{ status = 'retry'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = "Installation failed for $Spec (exit code $($Attempt.exitCode))." }
+        }
+
+        Write-Warning (Get-PortableText 'upgrade-dsh.172' '{0} is still within the safety review period.' @(($Spec)))
+        foreach ($Violation in $Violations) {
+            Write-Host "  - $($Violation.spec)"
+            Write-Host (Get-PortableText 'upgrade-dsh.12' '      Published: {0}' @(($Violation.publishedAt)))
+            Write-Host (Get-PortableText 'upgrade-dsh.13' '      Estimated protection end (local time): {0}' @(($Violation.waitUntilLocal))) -ForegroundColor Yellow
+        }
+        Write-Host (Get-PortableText 'upgrade-dsh.173' 'Checking the previous compatible version without changing the configured review period.')
+        $Previous = Find-PreviousCompatiblePluginVersion -PnpmCmd $PnpmCmd -ProfileDirectory $ProfileDirectory `
+            -BundleName $Item.name -BlockedVersion $CandidateVersion -CurrentVersion ([string]$Item.currentVersion) `
+            -TargetVersion $TargetVersion -NodeExe $NodeExe -HelperFile $HelperFile -SemverPath $SemverPath -CacheDir $CacheDir
+        if ($Previous.error) {
+            return [pscustomobject]@{ status = 'failed'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = "Previous-version check failed: $($Previous.error)" }
+        }
+        if (!$Previous.version) {
+            Write-Warning (Get-PortableText 'upgrade-dsh.174' 'No earlier compatible version newer than the installed version was found. Keeping installed version {0}.' @(("$($Item.name)@$($Item.currentVersion)")))
+            return [pscustomobject]@{ status = 'failed'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = "Safety review period: no compatible fallback version above $($Item.currentVersion) for $Spec." }
+        }
+
+        $FallbackSpec = "$($Item.name)@$($Previous.version)"
+        $Answer = 'y'
+        if (!$script:ReleaseAgeFallbackAll) {
+            if ($NonInteractive) {
+                return [pscustomobject]@{ status = 'failed'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = "Non-interactive mode kept release-age protection for $Spec; compatible previous version $FallbackSpec was not installed." }
+            }
+            $Answer = Read-Host (Get-PortableText 'upgrade-dsh.175' 'Update {1} to previous compatible version {0} instead? [y] Yes [a] Yes to all [r] Retry current version [n] No [n]' @(($FallbackSpec), ($Item.name)))
+            if ($Answer -match '^(r|retry)$') {
+                Write-Host (Get-PortableText 'upgrade-dsh.176' 'Retrying the blocked version without bypassing the safety review period.')
+                continue
+            }
+            if ($Answer -match '^(a|all|yes to all)$') {
+                $script:ReleaseAgeFallbackAll = $true
+                Write-Host (Get-PortableText 'upgrade-dsh.177' 'Yes to all: subsequent safety-review fallbacks in this run will use their previous compatible versions.')
+            } elseif ($Answer -notmatch '^(y|yes)$') {
+                Write-Warning (Get-PortableText 'upgrade-dsh.178' 'Kept the installed version without bypassing the safety review period for {0}.' @(($Spec)))
+                return [pscustomobject]@{ status = 'failed'; version = $CandidateVersion; usedFallback = $UsedFallback; reason = "Safety review protection retained; previous compatible version $FallbackSpec was not installed." }
+            }
+        }
+
+        Write-Host (Get-PortableText 'upgrade-dsh.179' 'Safety review fallback: {0} -> {1}.' @(($Spec), ($FallbackSpec))) -ForegroundColor Yellow
+        $CandidateVersion = [string]$Previous.version
+        $Item.candidateVersion = $CandidateVersion
+        $UsedFallback = $true
+    }
+}
+
 function Invoke-PluginInstall {
     param(
         [string]$PnpmCmd,
@@ -735,6 +904,20 @@ if (mode === "sort-versions") {
 } else if (mode === "candidate-order") {
   const versions = [...new Set(input.versions)].filter(version => semver.valid(version)).sort(semver.rcompare);
   const newest = versions.slice(0, input.limit);
+  process.stdout.write(JSON.stringify({ count: versions.length, candidates: [
+    ...newest.filter(version => semver.prerelease(version) === null),
+    ...newest.filter(version => semver.prerelease(version) !== null)
+  ] }));
+} else if (mode === "fallback-order") {
+  const raw = input.versions || [];
+  const found = Array.isArray(raw)
+    ? raw
+    : (typeof raw === "string" ? (raw.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/g) || []) : []);
+  const versions = [...new Set(found.map(v => String(v)))].filter(version =>
+    semver.valid(version) && semver.lt(version, input.before) &&
+    (!input.after || !semver.valid(input.after) || semver.gt(version, input.after))
+  ).sort(semver.rcompare);
+  const newest = versions.slice(0, input.limit || 30);
   process.stdout.write(JSON.stringify({ count: versions.length, candidates: [
     ...newest.filter(version => semver.prerelease(version) === null),
     ...newest.filter(version => semver.prerelease(version) !== null)
@@ -997,7 +1180,9 @@ if (mode === "sort-versions") {
             $DoPluginScan = $false
             $PluginUpdateFailed = $true
         } else {
-            $NeedsProfileRepair = !(Initialize-UpgradeProfile -CheckOnly)
+            # Repair an inconsistent or missing lockfile before scanning. The repair
+            # transaction uses installed versions and can safely restore its backup.
+            $NeedsProfileRepair = !(Initialize-UpgradeProfile)
         }
     }
 
@@ -1042,6 +1227,8 @@ if (mode === "sort-versions") {
                 if ($Manifest.engines.dsh -or $Manifest.dsh.bundle -or $DshPeer) { $Bundles += $Name }
             }
         }
+        $ScanRetryCount = 0
+        do {
         $PluginInputs = @()
         $BundleIndex = 0
         $ScanClock = [Diagnostics.Stopwatch]::StartNew()
@@ -1078,6 +1265,7 @@ if (mode === "sort-versions") {
                     manifests = @()
                     lookupError = "Could not list published versions: $(($VersionOutput | Out-String).Trim())"
                     inspectionIncomplete = $true
+                    retryableCheck = $true
                 }
                 continue
             }
@@ -1173,6 +1361,7 @@ if (mode === "sort-versions") {
                     manifests = $CleanManifests
                     lookupError = $LookupError
                     inspectionIncomplete = ($InspectionIncomplete -or $MetadataErrors.Count -gt 0)
+                    retryableCheck = ($MetadataErrors.Count -gt 0)
                 }
             } catch {
                 $PluginInputs += [pscustomobject]@{
@@ -1182,12 +1371,26 @@ if (mode === "sort-versions") {
                     manifests = @()
                     lookupError = "Could not inspect registry versions: $($_.Exception.Message)"
                     inspectionIncomplete = $true
+                    retryableCheck = $true
                 }
             }
         }
 
         Write-Progress -Id 3 -Activity (Get-PortableText 'upgrade-dsh.95' 'Checking third-party bundles') -Completed
         Write-Host ((Get-PortableText 'upgrade-dsh.96' '[SCAN] Inspected {0} third-party bundles in {1:mm\:ss}.') -f $PluginInputs.Count, $ScanClock.Elapsed)
+        $FailedPluginChecks = @($PluginInputs | Where-Object retryableCheck)
+        if ($FailedPluginChecks.Count -eq 0 -or $Yes -or $ScanRetryCount -ge 2) { break }
+        Write-Warning (Get-PortableText 'upgrade-dsh.182' 'Some third-party plugin checks did not finish or returned errors ({0}).' @(($FailedPluginChecks.Count)))
+        foreach ($FailedCheck in $FailedPluginChecks) {
+            $CheckIssue = if ($FailedCheck.lookupError) { $FailedCheck.lookupError } else { Get-PortableText 'upgrade-dsh.186' 'Some published versions could not be inspected.' }
+            Write-Host "  - $($FailedCheck.name): $CheckIssue"
+        }
+        $RetryCheck = Read-Host (Get-PortableText 'upgrade-dsh.183' 'Retry these plugin checks before continuing with the update? [Y/n]')
+        if ($RetryCheck -match '^(n|no)$') { break }
+        if ($RetryCheck -notmatch '^(?:y|yes)?$') { break }
+        $ScanRetryCount++
+        Write-Host (Get-PortableText 'upgrade-dsh.184' 'Re-running third-party plugin compatibility checks (retry {0}/{1})...' @(($ScanRetryCount), (2)))
+        } while ($true)
         $PlanInput = Join-Path $Root 'cache\dsh-plugin-plan-input.json'
         Write-Utf8NoBom -Path $PlanInput -Content (ConvertTo-Json -InputObject @{
             targetVersion = $SelectedVersion
@@ -1390,42 +1593,15 @@ if (mode === "sort-versions") {
         $InstallIndex = 0
         foreach ($Item in $Updates) {
             $InstallIndex++
-            $Spec = "$($Item.name)@$($Item.candidateVersion)"
-            Write-Host ''
-            Write-Host (Get-PortableText 'upgrade-dsh.136' '[INSTALL {0}/{1}] Updating {2} ...' @(($InstallIndex), ($($Updates.Count)), ($Spec)))
-            Write-Host (Get-PortableText 'upgrade-dsh.137' '  Using the Portable pnpm CLI directly (avoids DSH CLI startup compatibility gate).')
-
-            $Attempt = Invoke-PluginInstall -PnpmCmd $Pnpm -ProfileDirectory $Profile -PackageSpec $Spec
-            $InstalledPluginVersion = Get-PackageVersion (Get-ProfilePackagePath -ProfileDirectory $Profile -PackageName $Item.name)
-
-            if ($Attempt.exitCode -eq 0 -and $InstalledPluginVersion -eq $Item.candidateVersion) {
-                Write-Host (Get-PortableText 'upgrade-dsh.138' 'Verified {0}@{1}' @(($($Item.name)), ($InstalledPluginVersion))) -ForegroundColor Green
-                continue
-            }
-
-            if ($Attempt.exitCode -eq 0) {
-                Write-Warning (Get-PortableText 'upgrade-dsh.139' 'Version verification mismatch for {0}: expected {1}, found ''{2}''.' @(($($Item.name)), ($($Item.candidateVersion)), ($InstalledPluginVersion)))
-            } else {
-                Write-Warning (Get-PortableText 'upgrade-dsh.140' 'Update failed: {0} (exit code {1}).' @(($Spec), ($($Attempt.exitCode))))
-            }
-
-            $AgeResult = Resolve-MinimumReleaseAgeViolation -OutputText $Attempt.outputText `
-                -WorkspaceFile $WorkspaceFile -NonInteractive:$Yes
-
-            if ($AgeResult.detected) {
-                if ($AgeResult.approved) {
-                    Write-Host (Get-PortableText 'upgrade-dsh.141' '  Exact release-age exception recorded. {0} will be retried after the initial plugin pass.' @(($Spec)))
-                    $RetryQueue += $Item
-                } else {
-                    $FinalPluginFailures += [pscustomobject]@{
-                        item = $Item
-                        reason = "Release-age protection retained. Retry after: $($AgeResult.waitUntil -join ', '). $($AgeResult.error)"
-                    }
-                }
-            } else {
+            $Outcome = Invoke-PluginUpdateWithFallback -Item $Item -PnpmCmd $Pnpm -ProfileDirectory $Profile `
+                -TargetVersion $SelectedVersion -NodeExe $Node -HelperFile $HelperFile -SemverPath $SemverPath -CacheDir $CacheDir `
+                -InstallIndex $InstallIndex -UpdateCount $Updates.Count -NonInteractive:$Yes
+            if ($Outcome.status -eq 'retry') {
                 # Ordinary installation or verification failure: continue with the
                 # remaining plugins, then retry this package in a later retry round.
                 $RetryQueue += $Item
+            } elseif ($Outcome.status -eq 'failed') {
+                $FinalPluginFailures += [pscustomobject]@{ item = $Item; reason = $Outcome.reason }
             }
         }
 
@@ -1436,48 +1612,15 @@ if (mode === "sort-versions") {
             $NextRetryQueue = @()
 
             foreach ($Item in $RetryQueue) {
-                $Spec = "$($Item.name)@$($Item.candidateVersion)"
-                Write-Host ''
-                Write-Host (Get-PortableText 'upgrade-dsh.143' 'Retrying {0} (retry {1}/{2})...' @(($Spec), ($RetryRound), ($MaxPluginRetries)))
-
-                $Attempt = Invoke-PluginInstall -PnpmCmd $Pnpm -ProfileDirectory $Profile -PackageSpec $Spec
-                $InstalledPluginVersion = Get-PackageVersion (Get-ProfilePackagePath -ProfileDirectory $Profile -PackageName $Item.name)
-
-                if ($Attempt.exitCode -eq 0 -and $InstalledPluginVersion -eq $Item.candidateVersion) {
-                    Write-Host (Get-PortableText 'upgrade-dsh.144' 'Verified {0}@{1}' @(($($Item.name)), ($InstalledPluginVersion))) -ForegroundColor Green
-                    continue
-                }
-
-                if ($Attempt.exitCode -eq 0) {
-                    Write-Warning (Get-PortableText 'upgrade-dsh.145' 'Version verification mismatch for {0}: expected {1}, found ''{2}''.' @(($($Item.name)), ($($Item.candidateVersion)), ($InstalledPluginVersion)))
-                } else {
-                    Write-Warning (Get-PortableText 'upgrade-dsh.146' 'Retry {0} failed for {1} (exit code {2}).' @(($RetryRound), ($Spec), ($($Attempt.exitCode))))
-                }
-
-                $AgeResult = Resolve-MinimumReleaseAgeViolation -OutputText $Attempt.outputText `
-                    -WorkspaceFile $WorkspaceFile -NonInteractive:$Yes
-
-                if ($AgeResult.detected) {
-                    if ($AgeResult.approved -and $RetryRound -lt $MaxPluginRetries) {
-                        Write-Host (Get-PortableText 'upgrade-dsh.147' '  Exact release-age exception recorded. {0} will be retried in the next round.' @(($Spec)))
-                        $NextRetryQueue += $Item
-                    } elseif ($AgeResult.approved) {
-                        $FinalPluginFailures += [pscustomobject]@{
-                            item = $Item
-                            reason = 'Release-age exception was recorded, but the maximum retry count was reached.'
-                        }
-                    } else {
-                        $FinalPluginFailures += [pscustomobject]@{
-                            item = $Item
-                            reason = "Release-age protection retained. Retry after: $($AgeResult.waitUntil -join ', '). $($AgeResult.error)"
-                        }
-                    }
-                } elseif ($RetryRound -lt $MaxPluginRetries) {
+                $Outcome = Invoke-PluginUpdateWithFallback -Item $Item -PnpmCmd $Pnpm -ProfileDirectory $Profile `
+                    -TargetVersion $SelectedVersion -NodeExe $Node -HelperFile $HelperFile -SemverPath $SemverPath -CacheDir $CacheDir `
+                    -RetryRound $RetryRound -NonInteractive:$Yes
+                if ($Outcome.status -eq 'retry' -and $RetryRound -lt $MaxPluginRetries) {
                     $NextRetryQueue += $Item
-                } else {
+                } elseif ($Outcome.status -ne 'verified') {
                     $FinalPluginFailures += [pscustomobject]@{
                         item = $Item
-                        reason = "Installation still failed after $MaxPluginRetries retries."
+                        reason = if ($Outcome.status -eq 'failed') { $Outcome.reason } else { "Installation still failed after $RetryRound retries." }
                     }
                 }
             }
@@ -1541,6 +1684,12 @@ if (mode === "sort-versions") {
     Write-Host ''
     Write-Host (Get-PortableText 'upgrade-dsh.154' '[6/6] Final verification...')
     Assert-PortableIntegrity $Root
+    if ($DoPluginScan -and !(Initialize-UpgradeProfile -CheckOnly)) {
+        if (!(Initialize-UpgradeProfile)) {
+            Write-Warning (Get-PortableText 'upgrade-dsh.185' 'The Web Profile lockfile or dependencies could not be restored after plugin updates. Review the [PNPM] messages above.')
+            $PluginUpdateFailed = $true
+        }
+    }
     & $Node (Join-Path $PSScriptRoot 'portable-extensions.cjs') doctor $Root
     if ($LASTEXITCODE -ne 0) { Write-Warning 'External extension checks need attention. See the [EXTENSIONS] message above.' }
     $FinalVersion = Get-PackageVersion (Join-Path $Root 'node_modules\@deepseek-ai\dsh\package.json')

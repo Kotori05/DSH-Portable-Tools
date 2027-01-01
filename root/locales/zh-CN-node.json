@@ -55,5 +55,14 @@
   "Restored the pre-repair Profile files and installed dependency state.": "已恢复修复前的配置档案文件和已安装依赖项。",
   "{error} Recovery could not finish: {rollback}. Backup: {backup}": "{error} 恢复未能完成：{rollback}。备份：{backup}",
   "Unknown repair mode.": "未知的修复模式。",
-  "Unknown pnpm recovery operation.": "未知的 pnpm 恢复操作。"
+  "Unknown pnpm recovery operation.": "未知的 pnpm 恢复操作。",
+  "Profile lock repair backup: {backup}": "Profile 锁文件修复备份：{backup}",
+  "pnpm could not rebuild the lockfile (exit {code}). Diagnostics: {log}": "pnpm 无法重建锁文件（退出代码 {code}）。诊断日志：{log}",
+  "The rebuilt pnpm lockfile failed profile verification.": "重建后的 pnpm 锁文件未通过 Profile 验证。",
+  "The lockfile rebuild unexpectedly changed installed dependencies.": "重建锁文件时意外更改了已安装依赖。",
+  "The rebuilt lockfile would change the installed version of {name}.": "重建后的锁文件会更改已安装的 {name} 版本。",
+  "Rebuilt pnpm-lock.yaml from the installed Web Profile dependencies.": "已依据当前已安装的 Web Profile 依赖重建 pnpm-lock.yaml。",
+  "Restored the pre-repair Profile files after lockfile rebuild failed.": "锁文件重建失败，已恢复修复前的 Profile 文件。",
+  "pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}": "pnpm 无法将虚拟存储与重建后的锁文件同步（退出代码 {code}）。诊断日志：{log}",
+  "The rebuilt pnpm lockfile failed final installation verification.": "重建后的 pnpm 锁文件未通过最终安装验证。"
 }

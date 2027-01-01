@@ -7,7 +7,7 @@
 未找到 7-Zip 时，会询问是否自动下载，默认 **N**。选 **Y** 后，从 [7-Zip 官方下载页](https://www.7-zip.org/download.html) 获取官方 GitHub Release 的 `7zr.exe` 和 Extra 工具包，用前者解压出支持 ZIP 的 `7za.exe`，缓存到 `portable-tools\tools\7zip-portable\7za.exe`。无需系统安装或管理员权限，下次复用缓存。拒绝或下载失败则退出。仅下载工具时需要网络。
 
 - **Clean / 纯净版**（回车默认）：DSH、Node、pnpm 和启动维护脚本，不含用户插件。
-- **Plugins / 含插件包版**：额外包含各已安装 Profile 的插件代码、启用清单和通过检查的恢复锁文件。需要恢复插件依赖时，可从选单 **7** 使用 Profile 锁文件。
+- **Plugins / 含插件包版**：额外包含各已安装 Profile 的插件代码、启用清单和通过检查的恢复锁文件。需要恢复插件依赖时，可从选单 **7** 使用 Profile 锁文件。Windows 版每次启动和更新时会自动修复与 `package.json` 不一致或缺失的 Web Profile 锁文件，并保留修复前备份。
 - **Manifest / 仅配置清单**：只生成部署用的 JSON，不包含便携工具或运行时，也不需要 7-Zip。
 
 ```powershell

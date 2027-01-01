@@ -27,6 +27,9 @@ $Pnpm = Join-Path $Root 'node_modules\.bin\pnpm.cmd'
 $Helper = Join-Path $PSScriptRoot 'portable-locks.cjs'
 $Recovery = Join-Path $PSScriptRoot 'portable-pnpm-repair.cjs'
 $PreviousNetwork = @{}
+$ReconciledLock = $false
+$AutomaticLockRepair = $false
+$SavedLock = $null
 
 function Read-ProfileState {
     $Json = & $Node $Helper inspect $Profile
@@ -84,8 +87,32 @@ try {
     }
     foreach ($Package in $State.missing) { Write-Warning (Get-PortableText 'repair-pnpm-store.8' '[PNPM] {0}' @(($Package))) }
     $Missing = @($State.missing).Count -gt 0
+    if (!$State.lockUsable -and !$CheckOnly) {
+        $SearchArgs = @($Recovery, 'find-lock', $Root)
+        if ($FromBackup) { $SearchArgs += $FromBackup }
+        $Json = & $Node @SearchArgs
+        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.17' 'Could not check the pnpm recovery backup.') }
+        $SavedLock = (ConvertFrom-Json -InputObject ($Json -join "`n")).file
+        if ($SavedLock) {
+            Write-Host (Get-PortableText 'repair-pnpm-store.18' '[PNPM] Matching backup lockfile: {0}' @(($SavedLock)))
+        } else {
+            Write-Host (Get-PortableText 'repair-pnpm-store.29' '[PNPM] pnpm-lock.yaml does not match package.json. Rebuilding the lockfile automatically...')
+            & $Node $Recovery reconcile-lock $Root
+            if ($LASTEXITCODE -ne 0) {
+                throw (Get-PortableText 'repair-pnpm-store.30' 'Automatic lockfile repair failed. The previous Profile files were restored.')
+            }
+            $State = Read-ProfileState
+            if (!$State.lockUsable) {
+                throw (Get-PortableText 'repair-pnpm-store.30' 'Automatic lockfile repair failed. The previous Profile files were restored.')
+            }
+            $Missing = @($State.missing).Count -gt 0
+            $ReconciledLock = $true
+            Write-Host (Get-PortableText 'repair-pnpm-store.31' '[PNPM] pnpm-lock.yaml was rebuilt with the installed dependency versions.')
+        }
+    }
+    $AutomaticLockRepair = $ReconciledLock -or [bool]$SavedLock
     if (!$CompatibilityPlan -and $Recorded -and $Recorded -eq $Expected -and $RecordedVirtual -eq $ExpectedVirtual -and
-        !$Missing -and ($Mode -eq 'Launch' -or $State.lockUsable)) {
+        !$Missing -and $State.lockUsable) {
         Write-Host (Get-PortableText 'repair-pnpm-store.9' '[PNPM] Store path is correct: {0}' @(($Expected)))
         exit 0
     }
@@ -99,25 +126,16 @@ try {
     if ($RecordedVirtual -and $RecordedVirtual -ne $ExpectedVirtual) {
         Write-Warning (Get-PortableText 'repair-pnpm-store.virtual-mismatch' '[PNPM] Virtual store changed. Recorded: {0}; expected: {1}' @($RecordedVirtual, $ExpectedVirtual))
     }
-    if (!$Missing -and $Mode -eq 'Launch') {
+    if (!$Missing -and $Mode -eq 'Launch' -and $State.lockUsable) {
         Write-Host (Get-PortableText 'repair-pnpm-store.14' '[PNPM] Required packages and selected bundle files are present. Launch can proceed.')
         Write-Host (Get-PortableText 'repair-pnpm-store.15' '[PNPM] Use repair-pnpm-store.ps1 -Mode Update to prepare for plugin updates.')
         exit 0
     }
 
-    if ($State.lockExists -and !$State.lockUsable) {
+    if ($State.lockExists -and !$State.lockUsable -and !$ReconciledLock -and !$SavedLock) {
         throw (Get-PortableText 'repair-pnpm-store.16' 'Restore a pnpm-lock.yaml that matches the Web Profile package.json before retrying.')
     }
-    $SavedLock = $null
-    if (!$State.lockUsable) {
-        $SearchArgs = @($Recovery, 'find-lock', $Root)
-        if ($FromBackup) { $SearchArgs += $FromBackup }
-        $Json = & $Node @SearchArgs
-        if ($LASTEXITCODE -ne 0) { throw (Get-PortableText 'repair-pnpm-store.17' 'Could not check the pnpm recovery backup.') }
-        $SavedLock = (ConvertFrom-Json -InputObject ($Json -join "`n")).file
-        if ($SavedLock) { Write-Host (Get-PortableText 'repair-pnpm-store.18' '[PNPM] Matching backup lockfile: {0}' @(($SavedLock))) }
-    }
-    if ($CheckOnly -or ($NonInteractive -and $Mode -eq 'Launch')) {
+    if ($CheckOnly) {
         Write-Host (Get-PortableText 'repair-pnpm-store.19' '[PNPM] Web Profile requires recovery.')
         exit 1
     }
@@ -129,10 +147,10 @@ try {
         Write-Warning (Get-PortableText 'repair-pnpm-store.21' '[PNPM] No matching lockfile was found. Creating one resolves the dependency ranges again.')
     }
     . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
-    $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:$NonInteractive
+    $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:($NonInteractive -or $AutomaticLockRepair)
     $LockedPrompt = if ($CompatibilityPlan) { (Get-PortableText 'repair.selected-lock' 'Recover from the matching lockfile with the selected version changes? [y/N]') }
         else { (Get-PortableText 'repair.existing-lock' 'Recover Web Profile dependencies from the matching lockfile? [y/N]') }
-    if ($Frozen -and !$NonInteractive -and (Read-Host $LockedPrompt) -notmatch '^(y|yes)$') {
+    if ($Frozen -and !$NonInteractive -and !$AutomaticLockRepair -and (Read-Host $LockedPrompt) -notmatch '^(y|yes)$') {
         throw (Get-PortableText 'repair-pnpm-store.22' 'Locked dependency repair was declined.')
     }
     if (!$Frozen -and !$NonInteractive -and (Read-Host (Get-PortableText 'repair-pnpm-store.23' 'Build a new lockfile from dependency ranges? Versions may change [y/N]')) -notmatch '^(y|yes)$') {

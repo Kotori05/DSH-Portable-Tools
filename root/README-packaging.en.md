@@ -11,7 +11,7 @@ Run `portable.cmd` and choose **3**, or run `portable-tools\package-portable.cmd
 
 The tools use Windows PowerShell 5.1 and search for an installed or cached 7-Zip. Interactive packaging offers to download the official standalone tool when needed. `-SevenZipPath` can select a local copy. Output defaults to `dist`. A custom `-OutputPath` must include the current DSH version and end in `-clean.zip` or `-plugins.zip` as appropriate. Existing ZIPs are preserved.
 
-Choose **7** to repair Web Profile dependencies using a matching pnpm lockfile. Configure and check external MCP services in DSH Connectors. Existing local MCP files can continue to be used independently.
+Choose **7** to repair Web Profile dependencies using a matching pnpm lockfile. On Windows, startup and updates also automatically repair a missing or mismatched Web Profile lockfile and keep a pre-repair backup. Configure and check external MCP services in DSH Connectors. Existing local MCP files can continue to be used independently.
 
 ## Credential ZIP
 

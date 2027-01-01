@@ -64,6 +64,14 @@ To update the Linux tools, stop DSH and merge the new release’s `portable-tool
 
 Close DSH and its portable tools menu. Extract the new tools ZIP, then merge its `portable-tools` folder into the existing DSH installation root and replace matching tool files. Reopen the menu with `portable-tools\portable.cmd` once to refresh the existing shortcut. If you move the installation, run `portable.cmd` once from the new location to regenerate it. Choose **2** when you want to update DSH or its Profile plugins.
 
+### Automatic lockfile repair
+
+The Windows launcher checks the Web Profile's `pnpm-lock.yaml` on every start, at the beginning of an update, and after plugin updates. If it is missing or does not match `package.json`, the tools first look for a matching upgrade or repair backup lockfile. If none matches, pnpm rebuilds only the lockfile from the currently installed dependency tree, keeping installed versions, and a frozen install synchronizes pnpm's virtual-store snapshot. Profile files are backed up under `backup\pnpm-lock-repair\` before repair, and are restored if verification fails. Newly declared dependencies are installed only from the rebuilt frozen lockfile, without re-resolving their version ranges. Menu option **5** remains a read-only startup check.
+
+### Plugin updates and minimum release age
+
+If a third-party version lookup fails during plugin scanning, the updater asks before applying updates whether to retry the failed checks. When pnpm's `minimumReleaseAge` policy blocks the newest compatible version of a plugin, the updater finds the closest earlier compatible version that is newer than the installed one and asks whether to update to it: `y` accepts for this plugin only, `a` is Yes to all for later release-age fallbacks in the same run, `r` retries the blocked version, and `n` retains the installed version. The updater no longer adds `minimumReleaseAgeExclude` entries or bypasses the review period. Non-interactive `-Yes` updates neither prompt nor accept fallbacks.
+
 ## Package or move an installation
 
 Open the menu in an installed copy, choose **3**, then choose a package type.
