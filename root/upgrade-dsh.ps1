@@ -1180,9 +1180,10 @@ if (mode === "sort-versions") {
             $DoPluginScan = $false
             $PluginUpdateFailed = $true
         } else {
-            # Repair an inconsistent or missing lockfile before scanning. The repair
-            # transaction uses installed versions and can safely restore its backup.
-            $NeedsProfileRepair = !(Initialize-UpgradeProfile)
+            # Inspect only. If recovery is needed, compatibility pins are chosen by
+            # the scan first; resolving them before that could conflict with the
+            # currently installed versions instead of upgrading them.
+            $NeedsProfileRepair = !(Initialize-UpgradeProfile -CheckOnly)
         }
     }
 

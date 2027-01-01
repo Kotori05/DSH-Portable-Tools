@@ -64,5 +64,6 @@
   "Rebuilt pnpm-lock.yaml from the installed Web Profile dependencies.": "已依据当前已安装的 Web Profile 依赖重建 pnpm-lock.yaml。",
   "Restored the pre-repair Profile files after lockfile rebuild failed.": "锁文件重建失败，已恢复修复前的 Profile 文件。",
   "pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}": "pnpm 无法将虚拟存储与重建后的锁文件同步（退出代码 {code}）。诊断日志：{log}",
-  "The rebuilt pnpm lockfile failed final installation verification.": "重建后的 pnpm 锁文件未通过最终安装验证。"
+  "The rebuilt pnpm lockfile failed final installation verification.": "重建后的 pnpm 锁文件未通过最终安装验证。",
+  "Portable pnpm is unavailable: {file}": "便携 pnpm 不可用：{file}"
 }

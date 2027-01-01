@@ -87,7 +87,7 @@ try {
     }
     foreach ($Package in $State.missing) { Write-Warning (Get-PortableText 'repair-pnpm-store.8' '[PNPM] {0}' @(($Package))) }
     $Missing = @($State.missing).Count -gt 0
-    if (!$State.lockUsable -and !$CheckOnly) {
+    if (!$State.lockUsable -and !$CheckOnly -and !$CompatibilityPlan) {
         $SearchArgs = @($Recovery, 'find-lock', $Root)
         if ($FromBackup) { $SearchArgs += $FromBackup }
         $Json = & $Node @SearchArgs
@@ -110,7 +110,7 @@ try {
             Write-Host (Get-PortableText 'repair-pnpm-store.31' '[PNPM] pnpm-lock.yaml was rebuilt with the installed dependency versions.')
         }
     }
-    $AutomaticLockRepair = $ReconciledLock -or [bool]$SavedLock
+    $AutomaticLockRepair = $ReconciledLock -or [bool]$SavedLock -or [bool]$CompatibilityPlan
     if (!$CompatibilityPlan -and $Recorded -and $Recorded -eq $Expected -and $RecordedVirtual -eq $ExpectedVirtual -and
         !$Missing -and $State.lockUsable) {
         Write-Host (Get-PortableText 'repair-pnpm-store.9' '[PNPM] Store path is correct: {0}' @(($Expected)))
@@ -132,7 +132,7 @@ try {
         exit 0
     }
 
-    if ($State.lockExists -and !$State.lockUsable -and !$ReconciledLock -and !$SavedLock) {
+    if ($State.lockExists -and !$State.lockUsable -and !$ReconciledLock -and !$SavedLock -and !$CompatibilityPlan) {
         throw (Get-PortableText 'repair-pnpm-store.16' 'Restore a pnpm-lock.yaml that matches the Web Profile package.json before retrying.')
     }
     if ($CheckOnly) {
@@ -141,10 +141,14 @@ try {
     }
     $Frozen = $State.lockUsable -or $SavedLock
     if (!$Frozen) {
-        if ($Mode -ne 'Update' -or ($NonInteractive -and !$RebuildWithoutLock)) {
+        if ($Mode -ne 'Update' -or ($NonInteractive -and !$RebuildWithoutLock -and !$CompatibilityPlan)) {
             throw (Get-PortableText 'repair-pnpm-store.20' 'No matching pnpm lockfile was found. Restore the lockfile or explicitly run -Mode Update -RebuildWithoutLock to resolve versions again.')
         }
-        Write-Warning (Get-PortableText 'repair-pnpm-store.21' '[PNPM] No matching lockfile was found. Creating one resolves the dependency ranges again.')
+        if ($CompatibilityPlan) {
+            Write-Host (Get-PortableText 'repair-pnpm-store.32' '[PNPM] Rebuilding pnpm-lock.yaml from the exact compatible versions selected for this update...')
+        } else {
+            Write-Warning (Get-PortableText 'repair-pnpm-store.21' '[PNPM] No matching lockfile was found. Creating one resolves the dependency ranges again.')
+        }
     }
     . (Join-Path $PSScriptRoot 'portable-proxy.ps1')
     $ProxyMode = Select-PortableProxyMode $ProxyMode -NonInteractive:($NonInteractive -or $AutomaticLockRepair)
@@ -153,7 +157,7 @@ try {
     if ($Frozen -and !$NonInteractive -and !$AutomaticLockRepair -and (Read-Host $LockedPrompt) -notmatch '^(y|yes)$') {
         throw (Get-PortableText 'repair-pnpm-store.22' 'Locked dependency repair was declined.')
     }
-    if (!$Frozen -and !$NonInteractive -and (Read-Host (Get-PortableText 'repair-pnpm-store.23' 'Build a new lockfile from dependency ranges? Versions may change [y/N]')) -notmatch '^(y|yes)$') {
+    if (!$Frozen -and !$NonInteractive -and !$AutomaticLockRepair -and (Read-Host (Get-PortableText 'repair-pnpm-store.23' 'Build a new lockfile from dependency ranges? Versions may change [y/N]')) -notmatch '^(y|yes)$') {
         throw (Get-PortableText 'repair-pnpm-store.24' 'Lockless repair was declined.')
     }
     $PortableProxy = $InheritedProxy

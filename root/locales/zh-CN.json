@@ -161,6 +161,7 @@
     "repair-pnpm-store.29":  "[PNPM] pnpm-lock.yaml 与 package.json 不一致。正在自动重建锁文件…",
     "repair-pnpm-store.30":  "自动锁文件修复失败。之前的 Profile 文件已恢复。",
     "repair-pnpm-store.31":  "[PNPM] 已按当前已安装的依赖版本重建 pnpm-lock.yaml。",
+    "repair-pnpm-store.32":  "[PNPM] 正在按此次更新选定的精确兼容版本重建 pnpm-lock.yaml…",
     "start-portable.1":  "[PORT] 无法列出监听进程，将继续根据绑定结果选择端口。",
     "start-portable.2":  "[PORT] 监听进程 PID：{0}。正在尝试下一个端口。",
     "start-portable.3":  "[PORT] 监听进程：{0}，PID 为 {1}。",

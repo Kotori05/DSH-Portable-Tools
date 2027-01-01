@@ -22,6 +22,16 @@ function backupLock(root, profile, requested) {
     if (!readProfile(profile, file).lock) throw new Error(text('No matching {lockName} in the specified backup.', { lockName }));
     return file;
   }
+  // pnpm's virtual-store snapshot reflects the installed tree itself. Prefer it
+  // when it matches the current manifest: its resolved versions are the ones
+  // already on disk, unlike an older upgrade backup.
+  const virtualStoreDir = checkProfile(profile).virtualStoreDir;
+  if (virtualStoreDir) {
+    const virtualLock = path.join(virtualStoreDir, 'lock.yaml');
+    if (fs.lstatSync(virtualLock, { throwIfNoEntry: false })?.isFile() && readProfile(profile, virtualLock).lock) {
+      return virtualLock;
+    }
+  }
   const backup = path.join(root, 'backup');
   const list = dir => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : [];
   const repairs = path.join(backup, 'pnpm-store-repair');
@@ -68,9 +78,28 @@ function declaredDirectNames(profile) {
   return names;
 }
 
+function runPortablePnpm(root, profile, args, logFile) {
+  let pnpmBin = path.join(root, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs');
+  if (!fs.existsSync(pnpmBin)) {
+    const manifest = readJson(path.join(root, 'node_modules', 'pnpm', 'package.json'));
+    const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.pnpm;
+    if (typeof bin === 'string') pnpmBin = path.resolve(root, 'node_modules', 'pnpm', bin);
+  }
+  if (!fs.existsSync(pnpmBin)) throw new Error(text('Portable pnpm is unavailable: {file}', { file: pnpmBin }));
+  const result = spawnSync(process.execPath, [pnpmBin, ...args], {
+    cwd: profile, env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  });
+  if (logFile) {
+    fs.appendFileSync(logFile, `$ pnpm ${args.join(' ')}\n${result.stdout || ''}${result.stderr || ''}\n`, { mode: 0o600 });
+  }
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.error && result.status === null) throw result.error;
+  return { exitCode: result.status ?? 1, signal: result.signal };
+}
+
 async function reconcileLock(root, profile) {
   const { withFileLock, writeFileAtomic } = await import('@deepseek-ai/dsh-atomic-write');
-  const { runProfilePnpm } = await import('@deepseek-ai/dsh-plugin-manager/operations');
   const liveLock = path.join(profile, lockName);
   const backupRoot = path.join(root, 'backup', 'pnpm-lock-repair');
   for (const dir of [path.join(root, 'data'), path.dirname(profile), profile, path.dirname(backupRoot), backupRoot]) statLocal(dir);
@@ -92,21 +121,17 @@ async function reconcileLock(root, profile) {
     }
     console.log(`[PNPM] ${text('Profile lock repair backup: {backup}', { backup })}`);
     if (!current.lock) fs.rmSync(liveLock, { force: true });
+    const logFile = path.join(backup, 'pnpm.log');
     try {
-      const context = {
-        profile: 'web', dir: profile, cwd: root,
-        installAnchor: path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
-      };
       // Use the installed tree to resolve only the missing or inconsistent lock data.
       // --lockfile-only leaves node_modules untouched and preserves already-installed versions.
-      const result = await runProfilePnpm(context, [
+      // Run pnpm directly: DSH's compatibility wrapper rejects older installed plugins
+      // after the lock-only operation, before the updater has a chance to replace them.
+      const result = runPortablePnpm(root, profile, [
         'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
-      ], {
-        execution: 'cli', outputBytes: 32768, activateNewBundles: false,
-        onOutput: (chunk, stream) => process[stream].write(chunk),
-      });
+      ], logFile);
       if (result.exitCode !== 0) {
-        throw new Error(text('pnpm could not rebuild the lockfile (exit {code}). Diagnostics: {log}', { code: result.exitCode, log: result.logPath }));
+        throw new Error(text('pnpm could not rebuild the lockfile (exit {code}). Diagnostics: {log}', { code: result.exitCode, log: logFile }));
       }
       const after = readProfile(profile);
       const state = checkProfile(profile);
@@ -129,14 +154,11 @@ async function reconcileLock(root, profile) {
         // A lockfile-only operation does not refresh pnpm's virtual-store snapshot.
         // A frozen install is a metadata-only no-op when every package is already
         // present, and keeps node_modules consistent with the rebuilt lockfile.
-        const sync = await runProfilePnpm(context, [
+        const sync = runPortablePnpm(root, profile, [
           'install', '--frozen-lockfile', '--ignore-scripts', '--prefer-offline', '--reporter=append-only',
-        ], {
-          execution: 'cli', outputBytes: 32768, activateNewBundles: false,
-          onOutput: (chunk, stream) => process[stream].write(chunk),
-        });
+        ], logFile);
         if (sync.exitCode !== 0) {
-          throw new Error(text('pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}', { code: sync.exitCode, log: sync.logPath }));
+          throw new Error(text('pnpm could not sync the virtual store with the rebuilt lockfile (exit {code}). Diagnostics: {log}', { code: sync.exitCode, log: logFile }));
         }
         const synced = checkProfile(profile);
         if (!synced.lockUsable || synced.missing.length !== 0 ||
@@ -198,7 +220,6 @@ function applyCompatibilityPins(root, manifest, planFile) {
 
 async function repair(root, profile, expectedStore, lockMode, sourceLock, planFile, expectedVirtualStore) {
   const { withFileLock, writeFileAtomic } = await import('@deepseek-ai/dsh-atomic-write');
-  const { runProfilePnpm } = await import('@deepseek-ai/dsh-plugin-manager/operations');
   const modules = path.join(profile, 'node_modules');
   const liveLock = path.join(profile, lockName);
   const backupRoot = path.join(root, 'backup', 'pnpm-store-repair');
@@ -207,7 +228,7 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
     for (const name of manifestNames) statLocal(path.join(profile, name));
     const current = readProfile(profile);
     const useSeedLock = lockMode === 'frozen';
-    if (current.lockExists && !current.lock && !useSeedLock) throw new Error(text('The current pnpm lockfile does not match package.json.'));
+    if (current.lockExists && !current.lock && !useSeedLock && !planFile) throw new Error(text('The current pnpm lockfile does not match package.json.'));
     if (current.lock && sourceLock && path.resolve(sourceLock) !== liveLock) {
       throw new Error(text('A current pnpm lockfile appeared during repair preparation. Run the repair again.'));
     }
@@ -233,25 +254,23 @@ async function repair(root, profile, expectedStore, lockMode, sourceLock, planFi
     }
     const previousModules = path.join(backup, 'node_modules');
     const hadModules = Boolean(statLocal(modules));
+    const logFile = path.join(backup, 'pnpm.log');
     console.log(`[PNPM] ${text('Recovery backup: {backup}', { backup })}`);
     // Rename on this volume before pnpm touches the install directory. Previous
     // package files remain intact even when a registry fetch or a build fails.
     if (hadModules) fs.renameSync(modules, previousModules);
     try {
+      if (!useSeedLock && current.lockExists && !current.lock) fs.rmSync(liveLock, { force: true });
       if (lockBytes && !current.lock) await writeFileAtomic(liveLock, lockBytes, { mode: 0o600 });
       if (changed) {
         await writeFileAtomic(path.join(profile, 'package.json'), `${JSON.stringify(current.manifest, null, 2)}\n`, { mode: 0o600 });
       }
       if (pins.length) console.log(`[PNPM] ${text('Recovering with {count} exact compatible plugin versions for DSH.', { count: pins.length })}`);
-      const context = { profile: 'web', dir: profile, cwd: root, installAnchor: path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json') };
-      const install = await runProfilePnpm(context, [
+      const install = runPortablePnpm(root, profile, [
         'install', frozen ? '--frozen-lockfile' : '--no-frozen-lockfile', '--prefer-offline', '--no-optimistic-repeat-install',
-      ], {
-        execution: 'cli', outputBytes: 16384, activateNewBundles: false,
-        onOutput: (text, stream) => process[stream].write(text),
-      });
+      ], logFile);
       if (install.exitCode !== 0) {
-        throw new Error(text('pnpm install failed (exit {code}). Diagnostics: {log}', { code: install.exitCode, log: install.logPath }));
+        throw new Error(text('pnpm install failed (exit {code}). Diagnostics: {log}', { code: install.exitCode, log: logFile }));
       }
       const state = checkProfile(profile);
       const sameStore = state.storeDir && path.relative(expectedStore, state.storeDir) === '';
